@@ -12,10 +12,22 @@ export class SchoolsController {
   constructor(private readonly schoolsService: SchoolsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Listar escolas dos Anos Iniciais' })
+  @ApiOperation({ summary: 'Listar escolas dos Anos Iniciais com paginação' })
   @ApiQuery({ name: 'search', required: false })
-  findAll(@Query('search') search?: string) {
-    return this.schoolsService.findAll(search);
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'limit', required: false })
+  findAll(
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.schoolsService.findAll(search, page, limit);
+  }
+
+  @Get('options')
+  @ApiOperation({ summary: 'Listar opções enxutas de escolas para seletores' })
+  findOptions() {
+    return this.schoolsService.findOptions();
   }
 
   @Get(':id')

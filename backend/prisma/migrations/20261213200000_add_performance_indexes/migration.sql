@@ -1,0 +1,10 @@
+CREATE INDEX IF NOT EXISTS "School_isActive_name_idx" ON "School"("isActive", "name");
+CREATE INDEX IF NOT EXISTS "School_inepCode_idx" ON "School"("inepCode");
+CREATE INDEX IF NOT EXISTS "Contact_schoolId_role_name_idx" ON "Contact"("schoolId", "role", "name");
+CREATE INDEX IF NOT EXISTS "Demand_userId_contactedAt_createdAt_idx" ON "Demand"("userId", "contactedAt" DESC, "createdAt" DESC);
+CREATE INDEX IF NOT EXISTS "Demand_userId_status_contactedAt_idx" ON "Demand"("userId", "status", "contactedAt" DESC);
+CREATE INDEX IF NOT EXISTS "Demand_userId_hasSac_sacStatus_sacEmailSentAt_idx" ON "Demand"("userId", "hasSac", "sacStatus", "sacEmailSentAt" DESC);
+CREATE INDEX IF NOT EXISTS "Demand_userId_schoolId_contactedAt_idx" ON "Demand"("userId", "schoolId", "contactedAt" DESC);
+CREATE INDEX IF NOT EXISTS "Demand_schoolId_contactedAt_idx" ON "Demand"("schoolId", "contactedAt" DESC);
+CREATE INDEX IF NOT EXISTS "KnowledgeArticle_userId_isPinned_updatedAt_idx" ON "KnowledgeArticle"("userId", "isPinned" DESC, "updatedAt" DESC);
+CREATE INDEX IF NOT EXISTS "KnowledgeArticle_userId_category_effectiveYear_idx" ON "KnowledgeArticle"("userId", "category", "effectiveYear");

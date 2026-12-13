@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'DIE Hub — Anos Iniciais | SEDUC Feira de Santana',
+  title: 'DIE Hub | SEDUC Feira de Santana',
   description:
     'Plataforma de organização de demandas, escolas, contatos e base de conhecimento para técnico da DIE.',
 };

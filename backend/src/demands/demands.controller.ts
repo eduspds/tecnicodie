@@ -24,32 +24,44 @@ export class DemandsController {
   constructor(private readonly demandsService: DemandsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Listar demandas com filtros' })
+  @ApiOperation({ summary: 'Listar demandas com filtros e paginação' })
   @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'archived', required: false })
   @ApiQuery({ name: 'category', required: false })
   @ApiQuery({ name: 'priority', enum: DemandPriority, required: false })
   @ApiQuery({ name: 'schoolId', required: false })
   @ApiQuery({ name: 'hasSac', required: false })
+  @ApiQuery({ name: 'sacPending', required: false })
   @ApiQuery({ name: 'sacStatus', enum: SacStatus, required: false })
   @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'limit', required: false })
   findAll(
     @CurrentUser() user: RequestUser,
     @Query('status') status?: string,
+    @Query('archived') archived?: string,
     @Query('category') category?: string,
     @Query('priority') priority?: DemandPriority,
     @Query('schoolId') schoolId?: string,
     @Query('hasSac') hasSac?: string,
+    @Query('sacPending') sacPending?: string,
     @Query('sacStatus') sacStatus?: SacStatus,
     @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
     return this.demandsService.findAll(user.userId, {
       status,
+      archived,
       category,
       priority,
       schoolId,
       hasSac,
+      sacPending,
       sacStatus,
       search,
+      page,
+      limit,
     });
   }
 

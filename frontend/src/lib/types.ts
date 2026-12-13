@@ -150,6 +150,32 @@ export interface KnowledgeArticle {
   updatedAt: string;
 }
 
+export interface SchoolOption {
+  id: string;
+  name: string;
+  inepCode?: string | null;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+export interface DemandsPaginatedResponse extends PaginatedResponse<Demand> {
+  tabCounts?: {
+    active: number;
+    archived: number;
+  };
+  sacCounts?: {
+    total: number;
+    pending: number;
+    resolved: number;
+  };
+}
+
 export interface DashboardSummary {
   countsByStatus: Record<DemandStatus, number>;
   activeDemandsCount: number;

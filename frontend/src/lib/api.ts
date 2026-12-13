@@ -10,12 +10,15 @@ import type {
   DemandEntryType,
   DemandPriority,
   DemandStatus,
+  DemandsPaginatedResponse,
   KnowledgeArticle,
   KnowledgeCategory,
   OptionGroup,
+  PaginatedResponse,
   RequesterType,
   SacStatus,
   School,
+  SchoolOption,
   User,
 } from './types';
 
@@ -123,7 +126,9 @@ export const dashboardApi = {
 };
 
 export const schoolsApi = {
-  list: (search?: string) => apiFetch<School[]>(`/schools${toQueryString({ search })}`),
+  options: () => apiFetch<SchoolOption[]>('/schools/options'),
+  list: (filters?: { search?: string; page?: number; limit?: number }) =>
+    apiFetch<PaginatedResponse<School>>(`/schools${toQueryString(filters ?? {})}`),
   get: (id: string) => apiFetch<School>(`/schools/${id}`),
   create: (data: Partial<School> & { name: string }) =>
     apiFetch<School>('/schools', { method: 'POST', body: JSON.stringify(data) }),
@@ -179,13 +184,17 @@ export interface CreateDemandPayload {
 export const demandsApi = {
   list: (filters?: {
     status?: DemandStatus;
+    archived?: 'true' | 'false';
     category?: DemandCategory;
     priority?: DemandPriority;
     schoolId?: string;
     hasSac?: string;
+    sacPending?: 'true';
     sacStatus?: SacStatus;
     search?: string;
-  }) => apiFetch<Demand[]>(`/demands${toQueryString(filters ?? {})}`),
+    page?: number;
+    limit?: number;
+  }) => apiFetch<DemandsPaginatedResponse>(`/demands${toQueryString(filters ?? {})}`),
   get: (id: string) => apiFetch<Demand>(`/demands/${id}`),
   create: (data: CreateDemandPayload) =>
     apiFetch<Demand>('/demands', { method: 'POST', body: JSON.stringify(data) }),
@@ -206,7 +215,9 @@ export const knowledgeApi = {
     effectiveYear?: string;
     search?: string;
     pinnedOnly?: boolean;
-  }) => apiFetch<KnowledgeArticle[]>(`/knowledge${toQueryString(filters ?? {})}`),
+    page?: number;
+    limit?: number;
+  }) => apiFetch<PaginatedResponse<KnowledgeArticle>>(`/knowledge${toQueryString(filters ?? {})}`),
   get: (id: string) => apiFetch<KnowledgeArticle>(`/knowledge/${id}`),
   create: (data: {
     title: string;

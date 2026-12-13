@@ -27,7 +27,7 @@ import {
   type DemandStatus,
   type RequesterType,
   type SacStatus,
-  type School,
+  type SchoolOption,
 } from '@/lib/types';
 
 export default function DemandDetailPage() {
@@ -41,7 +41,7 @@ export default function DemandDetailPage() {
   const requesterTypeOptions = getGroup('REQUESTER_TYPE');
 
   const [demand, setDemand] = useState<Demand | null>(null);
-  const [schools, setSchools] = useState<School[]>([]);
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [resolving, setResolving] = useState(false);
@@ -78,7 +78,7 @@ export default function DemandDetailPage() {
 
   const loadDemand = useCallback(async () => {
     try {
-      const [data, schoolsList] = await Promise.all([demandsApi.get(demandId), schoolsApi.list()]);
+      const [data, schoolsList] = await Promise.all([demandsApi.get(demandId), schoolsApi.options()]);
       setDemand(data);
       setSchools(schoolsList);
 

@@ -23,23 +23,29 @@ export class KnowledgeController {
   constructor(private readonly knowledgeService: KnowledgeService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Listar conteúdos e regras do Meu Guia DIE' })
+  @ApiOperation({ summary: 'Listar conteúdos e regras do Meu Guia DIE com paginação' })
   @ApiQuery({ name: 'category', required: false })
   @ApiQuery({ name: 'effectiveYear', required: false })
   @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'pinnedOnly', required: false })
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'limit', required: false })
   findAll(
     @CurrentUser() user: RequestUser,
     @Query('category') category?: string,
     @Query('effectiveYear') effectiveYear?: string,
     @Query('search') search?: string,
     @Query('pinnedOnly') pinnedOnly?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
     return this.knowledgeService.findAll(user.userId, {
       category,
       effectiveYear: effectiveYear ? Number(effectiveYear) : undefined,
       search,
       pinnedOnly: pinnedOnly === 'true',
+      page,
+      limit,
     });
   }
 

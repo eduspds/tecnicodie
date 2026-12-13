@@ -83,6 +83,8 @@ model School {
 
   @@index([name])
   @@index([neighborhood])
+  @@index([isActive, name])
+  @@index([inepCode])
 }
 
 model Contact {
@@ -101,6 +103,7 @@ model Contact {
 
   @@index([schoolId])
   @@index([name])
+  @@index([schoolId, role, name])
 }
 
 model Demand {
@@ -141,6 +144,11 @@ model Demand {
   @@index([schoolId])
   @@index([userId])
   @@index([hasSac, sacStatus])
+  @@index([userId, contactedAt(sort: Desc), createdAt(sort: Desc)])
+  @@index([userId, status, contactedAt(sort: Desc)])
+  @@index([userId, hasSac, sacStatus, sacEmailSentAt(sort: Desc)])
+  @@index([userId, schoolId, contactedAt(sort: Desc)])
+  @@index([schoolId, contactedAt(sort: Desc)])
 }
 
 model DemandEntry {
@@ -172,4 +180,6 @@ model KnowledgeArticle {
 
   @@index([category])
   @@index([isPinned])
+  @@index([userId, isPinned(sort: Desc), updatedAt(sort: Desc)])
+  @@index([userId, category, effectiveYear])
 }

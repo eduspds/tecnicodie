@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -29,22 +29,33 @@ export default function DashboardPage() {
   const { getLabel } = useOptions();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const requestIdRef = useRef(0);
 
   const loadSummary = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
+    setRefreshing(true);
     try {
       setError('');
       const data = await dashboardApi.getSummary({
         from: fromDate || undefined,
         to: toDate || undefined,
       });
-      setSummary(data);
+      if (reqId === requestIdRef.current) {
+        setSummary(data);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao carregar indicadores.');
+      if (reqId === requestIdRef.current) {
+        setError(err instanceof Error ? err.message : 'Erro ao carregar indicadores.');
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [fromDate, toDate]);
 
@@ -189,11 +200,18 @@ export default function DashboardPage() {
               Limpar
             </button>
           )}
+          {refreshing && (
+            <span className="text-xs font-medium text-brand-600">Atualizando...</span>
+          )}
         </div>
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div
+        className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-4 ${
+          refreshing ? 'opacity-65' : ''
+        }`}
+      >
         <Link
           href="/demandas"
           className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-brand-300"

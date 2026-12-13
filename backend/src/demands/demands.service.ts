@@ -5,6 +5,7 @@ import {
   Prisma,
   SacStatus,
 } from '@prisma/client';
+import { buildPaginatedResult, normalizePagination } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateDemandDto, CreateDemandEntryDto, UpdateDemandDto } from './dto/demand.dto';
 
@@ -59,50 +60,166 @@ const REQUESTER_TYPE_LABELS: Record<string, string> = {
 
 export interface DemandFilters {
   status?: string;
+  archived?: string;
   category?: string;
   schoolId?: string;
   priority?: DemandPriority;
   hasSac?: string;
+  sacPending?: string;
   sacStatus?: SacStatus;
   search?: string;
+  page?: number | string;
+  limit?: number | string;
 }
 
 @Injectable()
 export class DemandsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAll(userId: string, filters: DemandFilters) {
-    const where: Prisma.DemandWhereInput = { userId };
+  async findAll(userId: string, filters: DemandFilters) {
+    const baseWhere: Prisma.DemandWhereInput = { userId };
 
-    if (filters.status) where.status = filters.status;
-    if (filters.category) where.category = filters.category;
-    if (filters.schoolId) where.schoolId = filters.schoolId;
-    if (filters.priority) where.priority = filters.priority;
-    if (filters.sacStatus) where.sacStatus = filters.sacStatus;
-    if (filters.hasSac === 'true') where.hasSac = true;
-    if (filters.hasSac === 'false') where.hasSac = false;
+    if (filters.category) baseWhere.category = filters.category;
+    if (filters.schoolId) baseWhere.schoolId = filters.schoolId;
+    if (filters.priority) baseWhere.priority = filters.priority;
+    if (filters.hasSac === 'true') baseWhere.hasSac = true;
+    if (filters.hasSac === 'false') baseWhere.hasSac = false;
+    if (filters.sacPending === 'true') {
+      baseWhere.hasSac = true;
+      baseWhere.sacStatus = { in: [SacStatus.PENDING, SacStatus.IN_ANALYSIS] };
+    }
 
     if (filters.search?.trim()) {
       const term = filters.search.trim();
-      where.OR = [
+      baseWhere.OR = [
         { title: { contains: term, mode: 'insensitive' } },
         { description: { contains: term, mode: 'insensitive' } },
         { requesterName: { contains: term, mode: 'insensitive' } },
         { sacProtocol: { contains: term, mode: 'insensitive' } },
         { sacEmailSubject: { contains: term, mode: 'insensitive' } },
+        { sacNotes: { contains: term, mode: 'insensitive' } },
+        { sacResolutionResponse: { contains: term, mode: 'insensitive' } },
         { school: { name: { contains: term, mode: 'insensitive' } } },
       ];
     }
 
-    return this.prisma.demand.findMany({
-      where,
-      include: {
-        school: { select: { id: true, name: true, neighborhood: true } },
-        contact: { select: { id: true, name: true, role: true, whatsapp: true } },
-        _count: { select: { entries: true } },
+    const where: Prisma.DemandWhereInput = { ...baseWhere };
+    if (filters.status) {
+      where.status = filters.status;
+    } else if (filters.archived === 'true') {
+      where.status = 'RESOLVED';
+    } else if (filters.archived === 'false') {
+      where.status = { not: 'RESOLVED' };
+    }
+
+    if (filters.sacStatus) {
+      where.sacStatus =
+        filters.sacStatus === SacStatus.PENDING
+          ? { in: [SacStatus.PENDING, SacStatus.IN_ANALYSIS] }
+          : filters.sacStatus;
+    }
+
+    const { page, limit, skip } = normalizePagination(filters.page, filters.limit, 15, 100);
+    const isSacMode = filters.hasSac === 'true';
+
+    const orderBy: Prisma.DemandOrderByWithRelationInput[] = isSacMode
+      ? [{ sacEmailSentAt: { sort: 'desc', nulls: 'last' } }, { contactedAt: 'desc' }]
+      : [{ contactedAt: 'desc' }, { createdAt: 'desc' }];
+
+    const sacCountWhere: Prisma.DemandWhereInput = {
+      ...baseWhere,
+      hasSac: true,
+    };
+
+    const [items, total, groupRows] = await Promise.all([
+      this.prisma.demand.findMany({
+        where,
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          proposedResolution: true,
+          requesterName: true,
+          requesterType: true,
+          category: true,
+          status: true,
+          priority: true,
+          channel: true,
+          contactedAt: true,
+          resolvedAt: true,
+          hasSac: true,
+          sacStatus: true,
+          sacEmailSubject: true,
+          sacEmailSentAt: true,
+          sacNotes: true,
+          sacResolvedAt: true,
+          sacResolutionResponse: true,
+          schoolId: true,
+          school: { select: { id: true, name: true } },
+          _count: { select: { entries: true } },
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy,
+        skip,
+        take: limit,
+      }),
+      this.prisma.demand.count({ where }),
+      isSacMode
+        ? this.prisma.demand.groupBy({
+            by: ['sacStatus'],
+            where: sacCountWhere,
+            _count: { _all: true },
+          })
+        : this.prisma.demand.groupBy({
+            by: ['status'],
+            where: baseWhere,
+            _count: { _all: true },
+          }),
+    ]);
+
+    const result = buildPaginatedResult(items, total, page, limit);
+
+    if (isSacMode) {
+      let pending = 0;
+      let resolved = 0;
+      let sacTotal = 0;
+      for (const row of groupRows as Array<{ sacStatus: SacStatus; _count: { _all: number } }>) {
+        const count = row._count._all;
+        sacTotal += count;
+        if (row.sacStatus === SacStatus.RESOLVED) {
+          resolved += count;
+        } else {
+          pending += count;
+        }
+      }
+      return {
+        ...result,
+        sacCounts: {
+          total: sacTotal,
+          pending,
+          resolved,
+        },
+      };
+    }
+
+    let active = 0;
+    let archived = 0;
+    for (const row of groupRows as Array<{ status: string; _count: { _all: number } }>) {
+      if (row.status === 'RESOLVED') {
+        archived += row._count._all;
+      } else {
+        active += row._count._all;
+      }
+    }
+
+    return {
+      ...result,
+      tabCounts: {
+        active,
+        archived,
       },
-      orderBy: [{ contactedAt: 'desc' }, { updatedAt: 'desc' }],
-    });
+    };
   }
 
   async findOne(userId: string, id: string) {

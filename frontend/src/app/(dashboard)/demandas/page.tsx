@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Archive, CheckCircle2, Columns3, List, Plus, RotateCcw, Search } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
+import { Pagination } from '@/components/Pagination';
 import { QuickDemandModal } from '@/components/QuickDemandModal';
 import { ResolveDemandModal } from '@/components/ResolveDemandModal';
 import {
@@ -18,8 +19,12 @@ import {
   type Demand,
   type DemandCategory,
   type DemandStatus,
-  type School,
+  type SchoolOption,
 } from '@/lib/types';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
+
+const DEMANDS_LIST_LIMIT = 15;
+const DEMANDS_KANBAN_LIMIT = 100;
 
 function DemandasContent() {
   const searchParams = useSearchParams();
@@ -39,14 +44,23 @@ function DemandasContent() {
   );
   const [view, setView] = useState<'list' | 'kanban'>('list');
   const [demands, setDemands] = useState<Demand[]>([]);
-  const [schools, setSchools] = useState<School[]>([]);
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
+  const [tabCounts, setTabCounts] = useState<{ active: number; archived: number }>({
+    active: 0,
+    archived: 0,
+  });
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
 
   const [resolveTarget, setResolveTarget] = useState<Demand | null>(null);
   const [resolving, setResolving] = useState(false);
 
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [statusFilter, setStatusFilter] = useState<DemandStatus | ''>(
     initialStatusParam && initialStatusParam !== 'RESOLVED' ? initialStatusParam : '',
   );
@@ -54,29 +68,55 @@ function DemandasContent() {
   const [schoolFilter, setSchoolFilter] = useState('');
   const [onlyPendingSac, setOnlyPendingSac] = useState(initialSacPending);
 
+  const effectiveLimit =
+    tab === 'active' && view === 'kanban' ? DEMANDS_KANBAN_LIMIT : DEMANDS_LIST_LIMIT;
+
+  useEffect(() => {
+    schoolsApi
+      .options()
+      .then(setSchools)
+      .catch(() => {});
+  }, []);
+
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setFetching(true);
     try {
-      const [demandsData, schoolsData] = await Promise.all([
-        demandsApi.list({
-          category: categoryFilter || undefined,
-          schoolId: schoolFilter || undefined,
-          hasSac: onlyPendingSac ? 'true' : undefined,
-          search: search || undefined,
-        }),
-        schoolsApi.list(),
-      ]);
+      const res = await demandsApi.list({
+        archived: tab === 'archived' ? 'true' : 'false',
+        status: tab === 'active' && statusFilter ? statusFilter : undefined,
+        category: categoryFilter || undefined,
+        schoolId: schoolFilter || undefined,
+        sacPending: onlyPendingSac ? 'true' : undefined,
+        search: debouncedSearch || undefined,
+        page: tab === 'active' && view === 'kanban' ? 1 : page,
+        limit: effectiveLimit,
+      });
 
-      const filtered = onlyPendingSac
-        ? demandsData.filter((d) => d.sacStatus === 'PENDING' || d.sacStatus === 'IN_ANALYSIS')
-        : demandsData;
-
-      setDemands(filtered);
-      setSchools(schoolsData);
+      setDemands(res.items);
+      setTotal(res.total);
+      setTotalPages(res.totalPages);
+      if (res.tabCounts) {
+        setTabCounts(res.tabCounts);
+      }
     } finally {
       setLoading(false);
+      setFetching(false);
     }
-  }, [categoryFilter, schoolFilter, onlyPendingSac, search]);
+  }, [
+    tab,
+    view,
+    statusFilter,
+    categoryFilter,
+    schoolFilter,
+    onlyPendingSac,
+    debouncedSearch,
+    page,
+    effectiveLimit,
+  ]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch]);
 
   useEffect(() => {
     loadData();
@@ -85,20 +125,7 @@ function DemandasContent() {
     return () => window.removeEventListener('die-hub:demand-created', handler);
   }, [loadData]);
 
-  const activeDemandsAll = useMemo(
-    () => demands.filter((d) => d.status !== 'RESOLVED'),
-    [demands],
-  );
-  const archivedDemands = useMemo(
-    () => demands.filter((d) => d.status === 'RESOLVED'),
-    [demands],
-  );
-
-  const visibleDemands = useMemo(() => {
-    if (tab === 'archived') return archivedDemands;
-    if (!statusFilter) return activeDemandsAll;
-    return activeDemandsAll.filter((d) => d.status === statusFilter);
-  }, [tab, activeDemandsAll, archivedDemands, statusFilter]);
+  const visibleDemands = demands;
 
   const handleQuickStatusChange = async (demand: Demand, nextStatus: DemandStatus) => {
     if (nextStatus === 'RESOLVED') {
@@ -148,7 +175,10 @@ function DemandasContent() {
           >
             <button
               type="button"
-              onClick={() => setView('list')}
+              onClick={() => {
+                setView('list');
+                setPage(1);
+              }}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${
                 view === 'list' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
@@ -158,7 +188,10 @@ function DemandasContent() {
             </button>
             <button
               type="button"
-              onClick={() => setView('kanban')}
+              onClick={() => {
+                setView('kanban');
+                setPage(1);
+              }}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${
                 view === 'kanban'
                   ? 'bg-slate-900 text-white'
@@ -185,7 +218,10 @@ function DemandasContent() {
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
         <button
           type="button"
-          onClick={() => setTab('active')}
+          onClick={() => {
+            setTab('active');
+            setPage(1);
+          }}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
             tab === 'active'
               ? 'bg-slate-900 text-white shadow-sm'
@@ -198,7 +234,7 @@ function DemandasContent() {
               tab === 'active' ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700'
             }`}
           >
-            {activeDemandsAll.length}
+            {tabCounts.active}
           </span>
         </button>
 
@@ -207,6 +243,7 @@ function DemandasContent() {
           onClick={() => {
             setTab('archived');
             setStatusFilter('');
+            setPage(1);
           }}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
             tab === 'archived'
@@ -223,7 +260,7 @@ function DemandasContent() {
                 : 'bg-emerald-100 text-emerald-800'
             }`}
           >
-            {archivedDemands.length}
+            {tabCounts.archived}
           </span>
         </button>
       </div>
@@ -244,7 +281,10 @@ function DemandasContent() {
         <select
           value={tab === 'archived' ? 'RESOLVED' : statusFilter}
           disabled={tab === 'archived'}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
         >
           {tab === 'archived' ? (
@@ -263,7 +303,10 @@ function DemandasContent() {
 
         <select
           value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value as DemandCategory | '')}
+          onChange={(e) => {
+            setCategoryFilter(e.target.value as DemandCategory | '');
+            setPage(1);
+          }}
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
         >
           <option value="">Todas as categorias</option>
@@ -276,7 +319,10 @@ function DemandasContent() {
 
         <select
           value={schoolFilter}
-          onChange={(e) => setSchoolFilter(e.target.value)}
+          onChange={(e) => {
+            setSchoolFilter(e.target.value);
+            setPage(1);
+          }}
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
         >
           <option value="">Todas as escolas</option>
@@ -291,7 +337,10 @@ function DemandasContent() {
           <input
             type="checkbox"
             checked={onlyPendingSac}
-            onChange={(e) => setOnlyPendingSac(e.target.checked)}
+            onChange={(e) => {
+              setOnlyPendingSac(e.target.checked);
+              setPage(1);
+            }}
             className="h-4 w-4 rounded border-purple-300 text-purple-600"
           />
           Mostrar somente demandas com SAC pendente
@@ -319,7 +368,7 @@ function DemandasContent() {
           )}
         </div>
       ) : tab === 'archived' || view === 'list' ? (
-        <div className="space-y-3">
+        <div className={`space-y-3 transition-opacity ${fetching ? 'opacity-60' : ''}`}>
           {visibleDemands.map((d) => (
             <div
               key={d.id}
@@ -493,6 +542,18 @@ function DemandasContent() {
             );
           })}
         </div>
+      )}
+
+      {!loading && (tab === 'archived' || view === 'list' || totalPages > 1) && (
+        <Pagination
+          page={tab === 'active' && view === 'kanban' ? 1 : page}
+          totalPages={totalPages}
+          total={total}
+          limit={effectiveLimit}
+          loading={fetching}
+          itemLabel="demandas"
+          onPageChange={setPage}
+        />
       )}
 
       <QuickDemandModal open={modalOpen} onClose={() => setModalOpen(false)} onCreated={loadData} />

@@ -15,7 +15,7 @@ import {
   type DemandStatus,
   type RequesterType,
   type SacStatus,
-  type School,
+  type SchoolOption,
 } from '@/lib/types';
 
 interface QuickDemandModalProps {
@@ -38,7 +38,7 @@ export function QuickDemandModal({
   const categoryOptions = getGroup('DEMAND_CATEGORY');
   const channelOptions = getGroup('DEMAND_CHANNEL');
   const requesterTypeOptions = getGroup('REQUESTER_TYPE');
-  const [schools, setSchools] = useState<School[]>([]);
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [schoolSearch, setSchoolSearch] = useState('');
   const [schoolDropdownOpen, setSchoolDropdownOpen] = useState(false);
   const schoolBoxRef = useRef<HTMLDivElement>(null);
@@ -87,7 +87,7 @@ export function QuickDemandModal({
     }
 
     schoolsApi
-      .list()
+      .options()
       .then((list) => {
         setSchools(list);
         if (defaultSchoolId) {
@@ -148,14 +148,13 @@ export function QuickDemandModal({
     return schools.filter(
       (s) =>
         s.name.toLowerCase().includes(term) ||
-        (s.neighborhood && s.neighborhood.toLowerCase().includes(term)) ||
         (s.inepCode && s.inepCode.toLowerCase().includes(term)),
     );
   }, [schools, schoolSearch, selectedSchool]);
 
   if (!open) return null;
 
-  const handleSelectSchool = (school: School | null) => {
+  const handleSelectSchool = (school: SchoolOption | null) => {
     if (!school) {
       setSchoolId('');
       setSchoolSearch('');

@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Calendar, CheckCircle2, Mail, Plus, Search } from 'lucide-react';
+import { Pagination } from '@/components/Pagination';
 import { QuickDemandModal } from '@/components/QuickDemandModal';
 import { ResolveSacModal } from '@/components/ResolveSacModal';
 import { SacStatusBadge } from '@/components/StatusBadge';
@@ -12,13 +13,25 @@ import {
   formatDate,
   type Demand,
   type SacStatus,
-  type School,
+  type SchoolOption,
 } from '@/lib/types';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
+
+const SACS_PAGE_LIMIT = 12;
 
 export default function SacsPage() {
   const [demands, setDemands] = useState<Demand[]>([]);
-  const [schools, setSchools] = useState<School[]>([]);
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
+  const [counts, setCounts] = useState<{ total: number; pending: number; resolved: number }>({
+    total: 0,
+    pending: 0,
+    resolved: 0,
+  });
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
 
   const [resolveSacTarget, setResolveSacTarget] = useState<Demand | null>(null);
@@ -27,20 +40,41 @@ export default function SacsPage() {
   const [sacStatusFilter, setSacStatusFilter] = useState<'ALL' | 'PENDING' | 'RESOLVED'>('ALL');
   const [schoolFilter, setSchoolFilter] = useState('');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
+
+  useEffect(() => {
+    schoolsApi
+      .options()
+      .then(setSchools)
+      .catch(() => {});
+  }, []);
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    setFetching(true);
     try {
-      const [sacDemands, schoolsList] = await Promise.all([
-        demandsApi.list({ hasSac: 'true' }),
-        schoolsApi.list(),
-      ]);
-      setDemands(sacDemands);
-      setSchools(schoolsList);
+      const res = await demandsApi.list({
+        hasSac: 'true',
+        sacStatus: sacStatusFilter === 'ALL' ? undefined : sacStatusFilter,
+        schoolId: schoolFilter || undefined,
+        search: debouncedSearch || undefined,
+        page,
+        limit: SACS_PAGE_LIMIT,
+      });
+      setDemands(res.items);
+      setTotal(res.total);
+      setTotalPages(res.totalPages);
+      if (res.sacCounts) {
+        setCounts(res.sacCounts);
+      }
     } finally {
       setLoading(false);
+      setFetching(false);
     }
-  }, []);
+  }, [sacStatusFilter, schoolFilter, debouncedSearch, page]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch]);
 
   useEffect(() => {
     loadData();
@@ -48,39 +82,6 @@ export default function SacsPage() {
     window.addEventListener('die-hub:demand-created', handler);
     return () => window.removeEventListener('die-hub:demand-created', handler);
   }, [loadData]);
-
-  const counts = useMemo(() => {
-    const pending = demands.filter(
-      (d) => d.sacStatus === 'PENDING' || d.sacStatus === 'IN_ANALYSIS',
-    ).length;
-    const resolved = demands.filter((d) => d.sacStatus === 'RESOLVED').length;
-    return { total: demands.length, pending, resolved };
-  }, [demands]);
-
-  const filteredDemands = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return demands.filter((d) => {
-      const normalizedStatus = d.sacStatus === 'IN_ANALYSIS' ? 'PENDING' : d.sacStatus;
-      if (sacStatusFilter !== 'ALL' && normalizedStatus !== sacStatusFilter) return false;
-      if (schoolFilter && d.schoolId !== schoolFilter) return false;
-      if (term) {
-        const haystack = [
-          d.sacEmailSubject,
-          d.title,
-          d.description,
-          d.sacNotes,
-          d.sacResolutionResponse,
-          d.requesterName,
-          d.school?.name,
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(term)) return false;
-      }
-      return true;
-    });
-  }, [demands, sacStatusFilter, schoolFilter, search]);
 
   const handleSacStatusChange = async (demand: Demand, nextSacStatus: SacStatus) => {
     if (nextSacStatus === 'RESOLVED') {
@@ -139,7 +140,10 @@ export default function SacsPage() {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <button
           type="button"
-          onClick={() => setSacStatusFilter('ALL')}
+          onClick={() => {
+            setSacStatusFilter('ALL');
+            setPage(1);
+          }}
           className={`rounded-2xl border p-4 text-left transition ${
             sacStatusFilter === 'ALL'
               ? 'border-slate-900 bg-slate-900 text-white'
@@ -152,7 +156,10 @@ export default function SacsPage() {
 
         <button
           type="button"
-          onClick={() => setSacStatusFilter('PENDING')}
+          onClick={() => {
+            setSacStatusFilter('PENDING');
+            setPage(1);
+          }}
           className={`rounded-2xl border p-4 text-left transition ${
             sacStatusFilter === 'PENDING'
               ? 'border-rose-600 bg-rose-600 text-white'
@@ -165,7 +172,10 @@ export default function SacsPage() {
 
         <button
           type="button"
-          onClick={() => setSacStatusFilter('RESOLVED')}
+          onClick={() => {
+            setSacStatusFilter('RESOLVED');
+            setPage(1);
+          }}
           className={`rounded-2xl border p-4 text-left transition ${
             sacStatusFilter === 'RESOLVED'
               ? 'border-emerald-600 bg-emerald-600 text-white'
@@ -192,7 +202,10 @@ export default function SacsPage() {
 
         <select
           value={schoolFilter}
-          onChange={(e) => setSchoolFilter(e.target.value)}
+          onChange={(e) => {
+            setSchoolFilter(e.target.value);
+            setPage(1);
+          }}
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
         >
           <option value="">Todas as escolas</option>
@@ -207,7 +220,7 @@ export default function SacsPage() {
       {/* Lista de SACs */}
       {loading ? (
         <p className="text-sm text-slate-500">Carregando SACs...</p>
-      ) : filteredDemands.length === 0 ? (
+      ) : demands.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
           <Mail className="mx-auto h-8 w-8 text-purple-300" />
           <p className="mt-2 text-sm font-medium text-slate-700">
@@ -223,8 +236,8 @@ export default function SacsPage() {
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
-          {filteredDemands.map((d) => {
+        <div className={`space-y-3 transition-opacity ${fetching ? 'opacity-60' : ''}`}>
+          {demands.map((d) => {
             const normalizedStatus: SacStatus =
               d.sacStatus === 'IN_ANALYSIS' || d.sacStatus === 'NONE' ? 'PENDING' : d.sacStatus;
 
@@ -340,6 +353,18 @@ export default function SacsPage() {
             );
           })}
         </div>
+      )}
+
+      {!loading && (
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={SACS_PAGE_LIMIT}
+          loading={fetching}
+          itemLabel="SACs"
+          onPageChange={setPage}
+        />
       )}
 
       <QuickDemandModal

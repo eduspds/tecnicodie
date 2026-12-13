@@ -1,4 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { buildPaginatedResult, normalizePagination } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateSchoolDto, UpdateSchoolDto } from './dto/school.dto';
 
@@ -6,25 +8,61 @@ import { CreateSchoolDto, UpdateSchoolDto } from './dto/school.dto';
 export class SchoolsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAll(search?: string) {
-    const term = search?.trim();
+  findOptions() {
     return this.prisma.school.findMany({
-      where: term
-        ? {
-            OR: [
-              { name: { contains: term, mode: 'insensitive' } },
-              { neighborhood: { contains: term, mode: 'insensitive' } },
-              { inepCode: { contains: term, mode: 'insensitive' } },
-            ],
-          }
-        : undefined,
-      include: {
-        _count: {
-          select: { contacts: true, demands: true },
-        },
+      where: { isActive: true },
+      select: {
+        id: true,
+        name: true,
+        inepCode: true,
       },
-      orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+      orderBy: [{ name: 'asc' }],
     });
+  }
+
+  async findAll(search?: string, page?: number | string, limit?: number | string) {
+    const term = search?.trim();
+    const where: Prisma.SchoolWhereInput | undefined = term
+      ? {
+          OR: [
+            { name: { contains: term, mode: 'insensitive' } },
+            { neighborhood: { contains: term, mode: 'insensitive' } },
+            { inepCode: { contains: term, mode: 'insensitive' } },
+          ],
+        }
+      : undefined;
+
+    const { page: currentPage, limit: currentLimit, skip } = normalizePagination(
+      page,
+      limit,
+      12,
+      100,
+    );
+
+    const [items, total] = await Promise.all([
+      this.prisma.school.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          inepCode: true,
+          phone: true,
+          notes: true,
+          isActive: true,
+          createdAt: true,
+          updatedAt: true,
+          _count: {
+            select: { contacts: true, demands: true },
+          },
+        },
+        orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+        skip,
+        take: currentLimit,
+      }),
+      this.prisma.school.count({ where }),
+    ]);
+
+    return buildPaginatedResult(items, total, currentPage, currentLimit);
   }
 
   async findOne(id: string) {
@@ -35,10 +73,14 @@ export class SchoolsService {
           orderBy: [{ role: 'asc' }, { name: 'asc' }],
         },
         demands: {
-          orderBy: [{ createdAt: 'desc' }],
+          orderBy: [{ contactedAt: 'desc' }],
           take: 25,
-          include: {
-            contact: true,
+          select: {
+            id: true,
+            title: true,
+            requesterName: true,
+            contactedAt: true,
+            status: true,
           },
         },
       },

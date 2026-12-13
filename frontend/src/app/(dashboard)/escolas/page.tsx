@@ -13,14 +13,23 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { Pagination } from '@/components/Pagination';
 import { schoolsApi } from '@/lib/api';
 import { formatBrPhone, formatInep, type School } from '@/lib/types';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
+
+const SCHOOLS_PAGE_LIMIT = 12;
 
 export default function EscolasPage() {
   const [schools, setSchools] = useState<School[]>([]);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSchool, setEditingSchool] = useState<School | null>(null);
 
@@ -33,14 +42,25 @@ export default function EscolasPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   const loadSchools = useCallback(async () => {
-    setLoading(true);
+    setFetching(true);
     try {
-      const data = await schoolsApi.list(search || undefined);
-      setSchools(data);
+      const data = await schoolsApi.list({
+        search: debouncedSearch || undefined,
+        page,
+        limit: SCHOOLS_PAGE_LIMIT,
+      });
+      setSchools(data.items);
+      setTotal(data.total);
+      setTotalPages(data.totalPages);
     } finally {
       setLoading(false);
+      setFetching(false);
     }
-  }, [search]);
+  }, [debouncedSearch, page]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch]);
 
   useEffect(() => {
     loadSchools();
@@ -161,7 +181,11 @@ export default function EscolasPage() {
           <p className="text-sm text-slate-600">Nenhuma escola cadastrada ou encontrada.</p>
         </div>
       ) : view === 'grid' ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div
+          className={`grid grid-cols-1 gap-4 transition-opacity md:grid-cols-2 lg:grid-cols-3 ${
+            fetching ? 'opacity-60' : ''
+          }`}
+        >
           {schools.map((school) => (
             <div
               key={school.id}
@@ -226,7 +250,11 @@ export default function EscolasPage() {
           ))}
         </div>
       ) : (
-        <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div
+          className={`divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-sm transition-opacity ${
+            fetching ? 'opacity-60' : ''
+          }`}
+        >
           {schools.map((school) => (
             <div
               key={school.id}
@@ -285,6 +313,18 @@ export default function EscolasPage() {
             </div>
           ))}
         </div>
+      )}
+
+      {!loading && (
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={SCHOOLS_PAGE_LIMIT}
+          loading={fetching}
+          itemLabel="escolas"
+          onPageChange={setPage}
+        />
       )}
 
       {/* Modal Criar / Editar Escola */}

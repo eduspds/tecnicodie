@@ -4,20 +4,30 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { BookOpen, ExternalLink, Pin, Plus, Search, X } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
+import { Pagination } from '@/components/Pagination';
 import { knowledgeApi } from '@/lib/api';
 import {
   type KnowledgeArticle,
   type KnowledgeCategory,
 } from '@/lib/types';
+import { useDebouncedValue } from '@/lib/useDebouncedValue';
+
+const KNOWLEDGE_PAGE_LIMIT = 10;
 
 export default function ConhecimentoPage() {
   const { getGroup, getLabel } = useOptions();
   const knowledgeCategoryOptions = getGroup('KNOWLEDGE_CATEGORY');
   const [articles, setArticles] = useState<KnowledgeArticle[]>([]);
   const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<KnowledgeCategory | ''>('');
   const [yearFilter, setYearFilter] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
+  const debouncedYear = useDebouncedValue(yearFilter, 300);
   const [modalOpen, setModalOpen] = useState(false);
 
   // Create form
@@ -32,18 +42,27 @@ export default function ConhecimentoPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const loadArticles = useCallback(async () => {
-    setLoading(true);
+    setFetching(true);
     try {
       const data = await knowledgeApi.list({
         category: categoryFilter || undefined,
-        effectiveYear: yearFilter || undefined,
-        search: search || undefined,
+        effectiveYear: debouncedYear || undefined,
+        search: debouncedSearch || undefined,
+        page,
+        limit: KNOWLEDGE_PAGE_LIMIT,
       });
-      setArticles(data);
+      setArticles(data.items);
+      setTotal(data.total);
+      setTotalPages(data.totalPages);
     } finally {
       setLoading(false);
+      setFetching(false);
     }
-  }, [categoryFilter, yearFilter, search]);
+  }, [categoryFilter, debouncedYear, debouncedSearch, page]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, debouncedYear]);
 
   useEffect(() => {
     loadArticles();
@@ -116,7 +135,10 @@ export default function ConhecimentoPage() {
 
         <select
           value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value as KnowledgeCategory | '')}
+          onChange={(e) => {
+            setCategoryFilter(e.target.value as KnowledgeCategory | '');
+            setPage(1);
+          }}
           className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
         >
           <option value="">Todas as categorias</option>
@@ -143,7 +165,7 @@ export default function ConhecimentoPage() {
           <p className="text-sm text-slate-600">Nenhum conteúdo encontrado.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className={`grid grid-cols-1 gap-4 transition-opacity md:grid-cols-2 ${fetching ? 'opacity-60' : ''}`}>
           {articles.map((art) => (
             <div
               key={art.id}
@@ -219,6 +241,18 @@ export default function ConhecimentoPage() {
             </div>
           ))}
         </div>
+      )}
+
+      {!loading && (
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={KNOWLEDGE_PAGE_LIMIT}
+          loading={fetching}
+          itemLabel="conteúdos"
+          onPageChange={setPage}
+        />
       )}
 
       {/* Modal Novo Conteúdo */}

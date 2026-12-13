@@ -10,6 +10,8 @@ describe('DemandsService', () => {
     demand: {
       findMany: jest.Mock;
       findFirst: jest.Mock;
+      count: jest.Mock;
+      groupBy: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
       delete: jest.Mock;
@@ -24,6 +26,8 @@ describe('DemandsService', () => {
       demand: {
         findMany: jest.fn(),
         findFirst: jest.fn(),
+        count: jest.fn(),
+        groupBy: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
         delete: jest.fn(),
@@ -176,5 +180,70 @@ describe('DemandsService', () => {
     prisma.demand.findFirst.mockResolvedValue(null);
 
     await expect(service.findOne('user-1', 'inexistente')).rejects.toThrow(NotFoundException);
+  });
+
+  it('deve paginar demandas no servidor e calcular tabCounts (active/archived)', async () => {
+    prisma.demand.findMany.mockResolvedValue([{ id: 'dem-1' }]);
+    prisma.demand.count.mockResolvedValue(32);
+    prisma.demand.groupBy.mockResolvedValue([
+      { status: 'OPEN', _count: { _all: 20 } },
+      { status: 'SAC_OPENED', _count: { _all: 12 } },
+      { status: 'RESOLVED', _count: { _all: 5 } },
+    ]);
+
+    const result = await service.findAll('user-1', {
+      archived: 'false',
+      page: '2',
+      limit: '15',
+    });
+
+    expect(prisma.demand.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: 15,
+        take: 15,
+        where: expect.objectContaining({ userId: 'user-1', status: { not: 'RESOLVED' } }),
+      }),
+    );
+    expect(result.page).toBe(2);
+    expect(result.limit).toBe(15);
+    expect(result.total).toBe(32);
+    expect(result.totalPages).toBe(3);
+    expect((result as { tabCounts?: { active: number; archived: number } }).tabCounts).toEqual({
+      active: 32,
+      archived: 5,
+    });
+  });
+
+  it('deve agrupar sacStatus PENDING e IN_ANALYSIS em sacCounts.pending', async () => {
+    prisma.demand.findMany.mockResolvedValue([]);
+    prisma.demand.count.mockResolvedValue(4);
+    prisma.demand.groupBy.mockResolvedValue([
+      { sacStatus: SacStatus.PENDING, _count: { _all: 3 } },
+      { sacStatus: SacStatus.IN_ANALYSIS, _count: { _all: 1 } },
+      { sacStatus: SacStatus.RESOLVED, _count: { _all: 6 } },
+    ]);
+
+    const result = await service.findAll('user-1', {
+      hasSac: 'true',
+      sacStatus: SacStatus.PENDING,
+      page: 1,
+      limit: 12,
+    });
+
+    expect(prisma.demand.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          hasSac: true,
+          sacStatus: { in: [SacStatus.PENDING, SacStatus.IN_ANALYSIS] },
+        }),
+      }),
+    );
+    expect(
+      (result as { sacCounts?: { total: number; pending: number; resolved: number } }).sacCounts,
+    ).toEqual({
+      total: 10,
+      pending: 4,
+      resolved: 6,
+    });
   });
 });

@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { buildPaginatedResult, normalizePagination } from '../common/pagination';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateKnowledgeDto, UpdateKnowledgeDto } from './dto/knowledge.dto';
 
@@ -8,13 +9,15 @@ export interface KnowledgeFilters {
   effectiveYear?: number;
   search?: string;
   pinnedOnly?: boolean;
+  page?: number | string;
+  limit?: number | string;
 }
 
 @Injectable()
 export class KnowledgeService {
   constructor(private readonly prisma: PrismaService) {}
 
-  findAll(userId: string, filters: KnowledgeFilters) {
+  async findAll(userId: string, filters: KnowledgeFilters) {
     const where: Prisma.KnowledgeArticleWhereInput = { userId };
 
     if (filters.category) where.category = filters.category;
@@ -31,10 +34,32 @@ export class KnowledgeService {
       ];
     }
 
-    return this.prisma.knowledgeArticle.findMany({
-      where,
-      orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }],
-    });
+    const { page, limit, skip } = normalizePagination(filters.page, filters.limit, 10, 50);
+
+    const [items, total] = await Promise.all([
+      this.prisma.knowledgeArticle.findMany({
+        where,
+        select: {
+          id: true,
+          title: true,
+          category: true,
+          referenceCode: true,
+          effectiveYear: true,
+          content: true,
+          tags: true,
+          externalUrl: true,
+          isPinned: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy: [{ isPinned: 'desc' }, { updatedAt: 'desc' }],
+        skip,
+        take: limit,
+      }),
+      this.prisma.knowledgeArticle.count({ where }),
+    ]);
+
+    return buildPaginatedResult(items, total, page, limit);
   }
 
   async findOne(userId: string, id: string) {

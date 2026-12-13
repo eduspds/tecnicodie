@@ -49,14 +49,36 @@ export class OptionsService {
   }
 
   async findAll(userId: string, group?: OptionGroup) {
-    await this.ensureDefaults(userId);
-    return this.prisma.appOption.findMany({
+    const select = {
+      id: true,
+      group: true,
+      value: true,
+      label: true,
+      color: true,
+      sortOrder: true,
+      isSystem: true,
+    } as const;
+
+    const queryArgs = {
       where: {
         userId,
         ...(group ? { group } : {}),
       },
-      orderBy: [{ group: 'asc' }, { sortOrder: 'asc' }, { label: 'asc' }],
-    });
+      select,
+      orderBy: [{ group: 'asc' as const }, { sortOrder: 'asc' as const }, { label: 'asc' as const }],
+    };
+
+    const items = await this.prisma.appOption.findMany(queryArgs);
+    const needsResolvedOption =
+      (!group || group === 'DEMAND_STATUS') &&
+      !items.some((item) => item.group === 'DEMAND_STATUS' && item.value === 'RESOLVED');
+
+    if (items.length > 0 && !needsResolvedOption) {
+      return items;
+    }
+
+    await this.ensureDefaults(userId);
+    return this.prisma.appOption.findMany(queryArgs);
   }
 
   async create(userId: string, dto: CreateOptionDto) {
