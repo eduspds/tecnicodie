@@ -3,7 +3,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, CheckCircle2, Lock, Mail, MessageSquare, RotateCcw, Save, Send, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Lock,
+  Mail,
+  MessageSquare,
+  Pencil,
+  RotateCcw,
+  Save,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { useOptions } from '@/components/OptionsContext';
 import { ResolveDemandModal } from '@/components/ResolveDemandModal';
@@ -17,6 +29,7 @@ import {
   DEMAND_PRIORITY_LABELS,
   ENTRY_TYPE_LABELS,
   SAC_STATUS_LABELS,
+  formatDate,
   formatDateTime,
   getLocalTodayDateString,
   toDateInputValue,
@@ -35,7 +48,7 @@ export default function DemandDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const demandId = params.id;
-  const { getGroup } = useOptions();
+  const { getGroup, getLabel } = useOptions();
   const statusOptions = getGroup('DEMAND_STATUS');
   const categoryOptions = getGroup('DEMAND_CATEGORY');
   const channelOptions = getGroup('DEMAND_CHANNEL');
@@ -44,6 +57,7 @@ export default function DemandDetailPage() {
   const [demand, setDemand] = useState<Demand | null>(null);
   const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [loading, setLoading] = useState(true);
+  const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
@@ -80,38 +94,64 @@ export default function DemandDetailPage() {
   const [entryContent, setEntryContent] = useState('');
   const [addingEntry, setAddingEntry] = useState(false);
 
+  const syncFormFromDemand = useCallback((data: Demand) => {
+    setTitle(data.title);
+    setDescription(data.description);
+    setProposedResolution(data.proposedResolution || '');
+    setRequesterName(data.requesterName);
+    setRequesterType(data.requesterType);
+    setSchoolId(data.schoolId || '');
+    setCategory(data.category);
+    setStatus(data.status);
+    setPriority(data.priority);
+    setChannel(data.channel);
+    setContactedAt(toDateInputValue(data.contactedAt) || getLocalTodayDateString());
+    setHasSac(data.hasSac);
+    setSacStatus(data.sacStatus === 'IN_ANALYSIS' ? 'PENDING' : data.sacStatus);
+    setSacEmailSubject(data.sacEmailSubject || '');
+    setSacEmailSentAt(toDateInputValue(data.sacEmailSentAt) || getLocalTodayDateString());
+    setSacNotes(data.sacNotes || '');
+    setSacResolvedAt(toDateInputValue(data.sacResolvedAt) || getLocalTodayDateString());
+    setSacResolutionResponse(data.sacResolutionResponse || '');
+  }, []);
+
   const loadDemand = useCallback(async () => {
     try {
-      const [data, schoolsList] = await Promise.all([demandsApi.get(demandId), schoolsApi.options()]);
+      const data = await demandsApi.get(demandId);
       setDemand(data);
-      setSchools(schoolsList);
-
-      setTitle(data.title);
-      setDescription(data.description);
-      setProposedResolution(data.proposedResolution || '');
-      setRequesterName(data.requesterName);
-      setRequesterType(data.requesterType);
-      setSchoolId(data.schoolId || '');
-      setCategory(data.category);
-      setStatus(data.status);
-      setPriority(data.priority);
-      setChannel(data.channel);
-      setContactedAt(toDateInputValue(data.contactedAt) || getLocalTodayDateString());
-      setHasSac(data.hasSac);
-      setSacStatus(data.sacStatus === 'IN_ANALYSIS' ? 'PENDING' : data.sacStatus);
-      setSacEmailSubject(data.sacEmailSubject || '');
-      setSacEmailSentAt(toDateInputValue(data.sacEmailSentAt) || getLocalTodayDateString());
-      setSacNotes(data.sacNotes || '');
-      setSacResolvedAt(toDateInputValue(data.sacResolvedAt) || getLocalTodayDateString());
-      setSacResolutionResponse(data.sacResolutionResponse || '');
+      syncFormFromDemand(data);
     } finally {
       setLoading(false);
     }
-  }, [demandId]);
+  }, [demandId, syncFormFromDemand]);
 
   useEffect(() => {
     loadDemand();
   }, [loadDemand]);
+
+  useEffect(() => {
+    if (!isEditing || schools.length > 0) return;
+    schoolsApi
+      .options()
+      .then(setSchools)
+      .catch(() => {});
+  }, [isEditing, schools.length]);
+
+  const startEditing = () => {
+    if (!demand || demand.status === 'RESOLVED') return;
+    syncFormFromDemand(demand);
+    setErrorMsg('');
+    setMessage('');
+    setIsEditing(true);
+  };
+
+  const cancelEditing = () => {
+    if (demand) {
+      syncFormFromDemand(demand);
+    }
+    setErrorMsg('');
+    setIsEditing(false);
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,6 +212,7 @@ export default function DemandDetailPage() {
           hasSac && sacStatus === 'RESOLVED' ? sacResolutionResponse.trim() : null,
       });
       await loadDemand();
+      setIsEditing(false);
       setMessage(
         status === 'RESOLVED'
           ? 'Demanda finalizada e arquivada com sucesso.'
@@ -191,6 +232,7 @@ export default function DemandDetailPage() {
         proposedResolution: resolution,
       });
       setResolveModalOpen(false);
+      setIsEditing(false);
       await loadDemand();
       setMessage('Demanda finalizada e arquivada com sucesso.');
     } finally {
@@ -206,6 +248,7 @@ export default function DemandDetailPage() {
       const firstActive =
         statusOptions.find((opt) => opt.value !== 'RESOLVED')?.value || 'OPEN';
       await demandsApi.update(demandId, { status: firstActive });
+      setIsEditing(false);
       await loadDemand();
       setMessage('Demanda reaberta com sucesso. Edição liberada.');
     } finally {
@@ -278,16 +321,38 @@ export default function DemandDetailPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!isResolved ? (
-            <button
-              type="button"
-              onClick={() => setResolveModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Finalizar e Arquivar
-            </button>
+            <>
+              {!isEditing ? (
+                <button
+                  type="button"
+                  onClick={startEditing}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Editar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={cancelEditing}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancelar edição
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setResolveModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Finalizar e Arquivar
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -336,16 +401,204 @@ export default function DemandDetailPage() {
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Formulário Principal */}
-        <form
-          onSubmit={handleSave}
-          className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2"
-        >
-          <fieldset disabled={isResolved} className="space-y-5 disabled:opacity-80">
-            <p className="text-xs text-slate-500">
-              Campos marcados com <span className="font-bold text-rose-600">*</span> são
-              obrigatórios.
-            </p>
+        {/* Visualização padrão ou Formulário de Edição */}
+        {!isEditing || isResolved ? (
+          <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                Detalhes da Demanda
+              </h2>
+              {!isResolved && (
+                <button
+                  type="button"
+                  onClick={startEditing}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Editar informações
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Escola
+                </p>
+                {demand.school ? (
+                  <Link
+                    href={`/escolas/${demand.school.id}`}
+                    className="mt-1 block text-sm font-semibold text-brand-700 hover:underline"
+                  >
+                    {demand.school.name}
+                  </Link>
+                ) : (
+                  <p className="mt-1 text-sm font-medium text-slate-800">Geral / Sem escola</p>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Solicitante
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">{demand.requesterName}</p>
+                <p className="text-xs text-slate-500">
+                  {getLabel('REQUESTER_TYPE', demand.requesterType)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Categoria
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">
+                  {getLabel('DEMAND_CATEGORY', demand.category)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Canal de atendimento
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">
+                  {getLabel('DEMAND_CHANNEL', demand.channel)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Dia do contato
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">
+                  {formatDate(demand.contactedAt)}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  {demand.resolvedAt ? 'Finalizada em' : 'Última atualização'}
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-900">
+                  {demand.resolvedAt
+                    ? formatDate(demand.resolvedAt)
+                    : formatDateTime(demand.updatedAt)}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Descrição do problema
+              </h3>
+              <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap">
+                {demand.description}
+              </div>
+            </div>
+
+            <div>
+              <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Resolução aplicada
+              </h3>
+              {demand.proposedResolution ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm leading-relaxed text-emerald-950 whitespace-pre-wrap">
+                  {demand.proposedResolution}
+                </div>
+              ) : (
+                <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/40 p-3 text-xs text-slate-500">
+                  Nenhuma resolução registrada ainda. Será solicitada ao finalizar a demanda.
+                </p>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-purple-200 bg-purple-50/50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-sm font-semibold text-purple-900">
+                  <Mail className="h-4 w-4 text-purple-700" />
+                  Controle de SAC
+                </span>
+                {demand.hasSac ? (
+                  <SacStatusBadge
+                    hasSac={demand.hasSac}
+                    sacStatus={
+                      demand.sacStatus === 'IN_ANALYSIS' || demand.sacStatus === 'NONE'
+                        ? 'PENDING'
+                        : demand.sacStatus
+                    }
+                    showPrefix={true}
+                  />
+                ) : (
+                  <span className="text-xs text-slate-500">Sem SAC aberto para esta demanda</span>
+                )}
+              </div>
+
+              {demand.hasSac && (
+                <div className="mt-3 space-y-2.5 border-t border-purple-200/70 pt-3 text-sm text-purple-950">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase text-purple-700">
+                        Assunto do e-mail
+                      </p>
+                      <p className="text-sm font-medium">
+                        {demand.sacEmailSubject || 'Não informado'}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase text-purple-700">
+                        Data de envio
+                      </p>
+                      <p className="text-sm font-medium">{formatDate(demand.sacEmailSentAt)}</p>
+                    </div>
+                  </div>
+
+                  {demand.sacNotes && (
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase text-purple-700">
+                        Observações do SAC
+                      </p>
+                      <p className="whitespace-pre-wrap text-sm text-slate-800">
+                        {demand.sacNotes}
+                      </p>
+                    </div>
+                  )}
+
+                  {demand.sacStatus === 'RESOLVED' && (
+                    <div className="rounded-lg border border-emerald-200 bg-white/80 p-3 text-xs text-emerald-950">
+                      {demand.sacResolvedAt && (
+                        <p className="font-semibold">
+                          SAC finalizado em {formatDate(demand.sacResolvedAt)}
+                        </p>
+                      )}
+                      {demand.sacResolutionResponse && (
+                        <p className="mt-1 whitespace-pre-wrap">
+                          <span className="font-semibold">Resposta do suporte:</span>{' '}
+                          {demand.sacResolutionResponse}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        ) : (
+          /* Formulário Principal (Modo Edição) */
+          <form
+            onSubmit={handleSave}
+            className="space-y-5 rounded-2xl border border-brand-200 bg-white p-6 shadow-sm lg:col-span-2"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wide text-brand-700">
+                  Editando Demanda
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Campos marcados com <span className="font-bold text-rose-600">*</span> são
+                  obrigatórios.
+                </p>
+              </div>
+            </div>
+
+            <fieldset disabled={isResolved} className="space-y-5 disabled:opacity-80">
 
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
@@ -634,11 +887,19 @@ export default function DemandDetailPage() {
           </fieldset>
 
           {!isResolved && (
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2.5 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={cancelEditing}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              >
+                Cancelar
+              </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60"
               >
                 <Save className="h-4 w-4" />
                 {saving ? 'Salvando...' : 'Salvar Alterações'}
@@ -646,6 +907,7 @@ export default function DemandDetailPage() {
             </div>
           )}
         </form>
+        )}
 
         {/* Timeline de Registros */}
         <aside className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
