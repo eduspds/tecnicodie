@@ -1,13 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpen, ExternalLink, Pin, Plus, Search, X } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
 import { Pagination } from '@/components/Pagination';
 import { knowledgeApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
-  type KnowledgeArticle,
   type KnowledgeCategory,
 } from '@/lib/types';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -15,14 +16,10 @@ import { useDebouncedValue } from '@/lib/useDebouncedValue';
 const KNOWLEDGE_PAGE_LIMIT = 10;
 
 export default function ConhecimentoPage() {
+  const queryClient = useQueryClient();
   const { getGroup, getLabel } = useOptions();
   const knowledgeCategoryOptions = getGroup('KNOWLEDGE_CATEGORY');
-  const [articles, setArticles] = useState<KnowledgeArticle[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [fetching, setFetching] = useState(false);
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<KnowledgeCategory | ''>('');
   const [yearFilter, setYearFilter] = useState('');
@@ -30,7 +27,6 @@ export default function ConhecimentoPage() {
   const debouncedYear = useDebouncedValue(yearFilter, 300);
   const effectiveYearQuery = yearFilter.trim() === '' ? '' : debouncedYear.trim();
   const [modalOpen, setModalOpen] = useState(false);
-  const requestIdRef = useRef(0);
 
   // Create form
   const [title, setTitle] = useState('');
@@ -43,36 +39,29 @@ export default function ConhecimentoPage() {
   const [isPinned, setIsPinned] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const loadArticles = useCallback(async () => {
-    const reqId = ++requestIdRef.current;
-    setFetching(true);
-    try {
-      const data = await knowledgeApi.list({
-        category: categoryFilter || undefined,
-        effectiveYear: effectiveYearQuery || undefined,
-        search: debouncedSearch || undefined,
-        page,
-        limit: KNOWLEDGE_PAGE_LIMIT,
-      });
-      if (reqId !== requestIdRef.current) return;
-      setArticles(data.items);
-      setTotal(data.total);
-      setTotalPages(data.totalPages);
-    } finally {
-      if (reqId === requestIdRef.current) {
-        setLoading(false);
-        setFetching(false);
-      }
-    }
-  }, [categoryFilter, effectiveYearQuery, debouncedSearch, page]);
+  const knowledgeFilters = {
+    category: categoryFilter || undefined,
+    effectiveYear: effectiveYearQuery || undefined,
+    search: debouncedSearch || undefined,
+    page,
+    limit: KNOWLEDGE_PAGE_LIMIT,
+  };
+
+  const { data, isPending, isFetching } = useQuery({
+    queryKey: queryKeys.knowledge.list(knowledgeFilters),
+    queryFn: () => knowledgeApi.list(knowledgeFilters),
+    placeholderData: keepPreviousData,
+  });
+
+  const articles = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const totalPages = data?.totalPages ?? 1;
+  const loading = isPending && !data;
+  const fetching = isFetching && !isPending;
 
   useEffect(() => {
     setPage(1);
   }, [debouncedSearch, effectiveYearQuery]);
-
-  useEffect(() => {
-    loadArticles();
-  }, [loadArticles]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,7 +89,10 @@ export default function ConhecimentoPage() {
       setContent('');
       setIsPinned(false);
       setModalOpen(false);
-      await loadArticles();
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.knowledge.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+      ]);
     } finally {
       setSubmitting(false);
     }

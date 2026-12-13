@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
   CheckSquare,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Pagination } from '@/components/Pagination';
 import { schoolsApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   SCHOOL_SEGMENTS,
   SCHOOL_SEGMENT_COLORS,
@@ -32,20 +34,14 @@ import { useDebouncedValue } from '@/lib/useDebouncedValue';
 const SCHOOLS_PAGE_LIMIT = 12;
 
 export default function EscolasPage() {
-  const [schools, setSchools] = useState<School[]>([]);
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 300);
   const [segmentFilter, setSegmentFilter] = useState<string>('');
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [unassignedCount, setUnassignedCount] = useState(0);
   const [view, setView] = useState<'grid' | 'list'>('grid');
-  const [loading, setLoading] = useState(true);
-  const [fetching, setFetching] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSchool, setEditingSchool] = useState<School | null>(null);
-  const requestIdRef = useRef(0);
 
   // Create/Edit form
   const [name, setName] = useState('');
@@ -66,36 +62,39 @@ export default function EscolasPage() {
   const [bulkError, setBulkError] = useState('');
   const [bulkSuccess, setBulkSuccess] = useState('');
 
-  const loadSchools = useCallback(async () => {
-    const reqId = ++requestIdRef.current;
-    setFetching(true);
-    try {
-      const data = await schoolsApi.list({
+  const { data, isPending, isFetching } = useQuery({
+    queryKey: queryKeys.schools.list({
+      search: debouncedSearch || undefined,
+      segment: segmentFilter || undefined,
+      page,
+      limit: SCHOOLS_PAGE_LIMIT,
+    }),
+    queryFn: () =>
+      schoolsApi.list({
         search: debouncedSearch || undefined,
         segment: segmentFilter || undefined,
         page,
         limit: SCHOOLS_PAGE_LIMIT,
-      });
-      if (reqId !== requestIdRef.current) return;
-      setSchools(data.items);
-      setTotal(data.total);
-      setTotalPages(data.totalPages);
-      setUnassignedCount(data.unassignedCount ?? 0);
-    } finally {
-      if (reqId === requestIdRef.current) {
-        setLoading(false);
-        setFetching(false);
-      }
-    }
-  }, [debouncedSearch, segmentFilter, page]);
+      }),
+    placeholderData: keepPreviousData,
+  });
+
+  const schools = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const totalPages = data?.totalPages ?? 1;
+  const unassignedCount = data?.unassignedCount ?? 0;
+  const loading = isPending && !data;
+  const fetching = isFetching && !isPending;
 
   useEffect(() => {
     setPage(1);
   }, [debouncedSearch]);
 
-  useEffect(() => {
-    loadSchools();
-  }, [loadSchools]);
+  const invalidateSchools = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.schools.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+    ]);
 
   const openCreateModal = () => {
     setEditingSchool(null);
@@ -153,7 +152,7 @@ export default function EscolasPage() {
       }
 
       setModalOpen(false);
-      await loadSchools();
+      await invalidateSchools();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Não foi possível salvar a escola.');
     } finally {
@@ -214,7 +213,7 @@ export default function EscolasPage() {
         setSelectedIds([]);
       }
       setBulkSuccess(`${res.updatedCount} escola(s) atualizada(s) com sucesso.`);
-      await loadSchools();
+      await invalidateSchools();
     } catch (err) {
       setBulkError(
         err instanceof Error ? err.message : 'Não foi possível classificar as escolas.',

@@ -1,26 +1,26 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ExternalLink, Pin, Save, Trash2 } from 'lucide-react';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { useOptions } from '@/components/OptionsContext';
 import { knowledgeApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
-  type KnowledgeArticle,
   type KnowledgeCategory,
 } from '@/lib/types';
 
 export default function KnowledgeDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const articleId = params.id;
   const { getGroup } = useOptions();
   const knowledgeCategoryOptions = getGroup('KNOWLEDGE_CATEGORY');
 
-  const [article, setArticle] = useState<KnowledgeArticle | null>(null);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -36,26 +36,34 @@ export default function KnowledgeDetailPage() {
   const [content, setContent] = useState('');
   const [isPinned, setIsPinned] = useState(false);
 
-  const loadArticle = useCallback(async () => {
-    try {
-      const data = await knowledgeApi.get(articleId);
-      setArticle(data);
-      setTitle(data.title);
-      setCategory(data.category);
-      setReferenceCode(data.referenceCode || '');
-      setEffectiveYear(data.effectiveYear ? String(data.effectiveYear) : '');
-      setTagsInput(data.tags.join(', '));
-      setExternalUrl(data.externalUrl || '');
-      setContent(data.content);
-      setIsPinned(data.isPinned);
-    } finally {
-      setLoading(false);
-    }
-  }, [articleId]);
+  const syncedStampRef = useRef('');
+
+  const { data: article, isPending: loading } = useQuery({
+    queryKey: queryKeys.knowledge.detail(articleId),
+    queryFn: () => knowledgeApi.get(articleId),
+  });
 
   useEffect(() => {
-    loadArticle();
-  }, [loadArticle]);
+    if (!article) return;
+    const stamp = `${article.id}:${article.updatedAt}`;
+    if (syncedStampRef.current === stamp) return;
+    syncedStampRef.current = stamp;
+
+    setTitle(article.title);
+    setCategory(article.category);
+    setReferenceCode(article.referenceCode || '');
+    setEffectiveYear(article.effectiveYear ? String(article.effectiveYear) : '');
+    setTagsInput(article.tags.join(', '));
+    setExternalUrl(article.externalUrl || '');
+    setContent(article.content);
+    setIsPinned(article.isPinned);
+  }, [article]);
+
+  const invalidateKnowledge = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.knowledge.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+    ]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,7 +85,7 @@ export default function KnowledgeDetailPage() {
         externalUrl: externalUrl || null,
         isPinned,
       });
-      await loadArticle();
+      await invalidateKnowledge();
       setFeedback('Conteúdo atualizado com sucesso.');
     } finally {
       setSaving(false);
@@ -94,6 +102,7 @@ export default function KnowledgeDetailPage() {
     setDeleteError('');
     try {
       await knowledgeApi.remove(articleId);
+      await invalidateKnowledge();
       router.replace('/conhecimento');
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : 'Não foi possível excluir o conteúdo.');

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   BookOpenCheck,
@@ -19,6 +20,7 @@ import {
 import { OptionsProvider } from '@/components/OptionsContext';
 import { QuickDemandModal } from '@/components/QuickDemandModal';
 import { authApi, clearAuthSession, getStoredUser, getToken, updateStoredUser } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import type { User } from '@/lib/types';
 
 const NAV_ITEMS = [
@@ -33,6 +35,7 @@ const NAV_ITEMS = [
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -46,17 +49,25 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
     setUser(getStoredUser());
     setReady(true);
-
-    authApi
-      .me()
-      .then((me) => {
-        setUser(me);
-        updateStoredUser(me);
-      })
-      .catch(() => {});
   }, [router]);
 
+  const { data: me } = useQuery({
+    queryKey: queryKeys.auth.me(),
+    queryFn: () => authApi.me(),
+    enabled: ready && Boolean(getToken()),
+    staleTime: 5 * 60 * 1000,
+    initialData: () => getStoredUser() ?? undefined,
+  });
+
+  useEffect(() => {
+    if (me) {
+      setUser(me);
+      updateStoredUser(me);
+    }
+  }, [me]);
+
   const handleLogout = () => {
+    queryClient.clear();
     clearAuthSession();
     router.replace('/login');
   };

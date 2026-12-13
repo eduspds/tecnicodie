@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   ArrowRight,
   Bookmark,
@@ -19,45 +20,36 @@ import {
   SacStatusBadge,
 } from '@/components/StatusBadge';
 import { dashboardApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   formatDate,
   getLocalTodayDateString,
-  type DashboardSummary,
 } from '@/lib/types';
 
 export default function DashboardPage() {
   const { getLabel } = useOptions();
-  const [summary, setSummary] = useState<DashboardSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const requestIdRef = useRef(0);
 
-  const loadSummary = useCallback(async () => {
-    const reqId = ++requestIdRef.current;
-    setRefreshing(true);
-    try {
-      setError('');
-      const data = await dashboardApi.getSummary({
+  const {
+    data: summary,
+    isPending,
+    isFetching,
+    error,
+  } = useQuery({
+    queryKey: queryKeys.dashboard.summary({
+      from: fromDate || undefined,
+      to: toDate || undefined,
+    }),
+    queryFn: () =>
+      dashboardApi.getSummary({
         from: fromDate || undefined,
         to: toDate || undefined,
-      });
-      if (reqId === requestIdRef.current) {
-        setSummary(data);
-      }
-    } catch (err) {
-      if (reqId === requestIdRef.current) {
-        setError(err instanceof Error ? err.message : 'Erro ao carregar indicadores.');
-      }
-    } finally {
-      if (reqId === requestIdRef.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, [fromDate, toDate]);
+      }),
+    placeholderData: keepPreviousData,
+  });
+
+  const refreshing = isFetching && !isPending;
 
   const applyPreset = (preset: 'ALL' | 'TODAY' | '7D' | '30D' | 'MONTH') => {
     const todayStr = getLocalTodayDateString();
@@ -86,21 +78,14 @@ export default function DashboardPage() {
     setToDate(todayStr);
   };
 
-  useEffect(() => {
-    loadSummary();
-    const handler = () => loadSummary();
-    window.addEventListener('die-hub:demand-created', handler);
-    return () => window.removeEventListener('die-hub:demand-created', handler);
-  }, [loadSummary]);
-
-  if (loading) {
+  if (isPending && !summary) {
     return <p className="text-sm text-slate-500">Carregando resumo do dia...</p>;
   }
 
   if (error || !summary) {
     return (
       <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
-        {error || 'Não foi possível carregar o dashboard.'}
+        {error instanceof Error ? error.message : 'Não foi possível carregar o dashboard.'}
       </div>
     );
   }

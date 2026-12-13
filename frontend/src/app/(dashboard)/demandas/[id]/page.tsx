@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -25,6 +26,7 @@ import {
   SacStatusBadge,
 } from '@/components/StatusBadge';
 import { demandsApi, schoolsApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   DEMAND_PRIORITY_LABELS,
   ENTRY_TYPE_LABELS,
@@ -41,12 +43,12 @@ import {
   type DemandStatus,
   type RequesterType,
   type SacStatus,
-  type SchoolOption,
 } from '@/lib/types';
 
 export default function DemandDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const demandId = params.id;
   const { getGroup, getLabel } = useOptions();
   const statusOptions = getGroup('DEMAND_STATUS');
@@ -54,9 +56,6 @@ export default function DemandDetailPage() {
   const channelOptions = getGroup('DEMAND_CHANNEL');
   const requesterTypeOptions = getGroup('REQUESTER_TYPE');
 
-  const [demand, setDemand] = useState<Demand | null>(null);
-  const [schools, setSchools] = useState<SchoolOption[]>([]);
-  const [loading, setLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [resolving, setResolving] = useState(false);
@@ -115,27 +114,30 @@ export default function DemandDetailPage() {
     setSacResolutionResponse(data.sacResolutionResponse || '');
   }, []);
 
-  const loadDemand = useCallback(async () => {
-    try {
-      const data = await demandsApi.get(demandId);
-      setDemand(data);
-      syncFormFromDemand(data);
-    } finally {
-      setLoading(false);
+  const { data: demand, isPending: loading } = useQuery({
+    queryKey: queryKeys.demands.detail(demandId),
+    queryFn: () => demandsApi.get(demandId),
+  });
+
+  const { data: schools = [] } = useQuery({
+    queryKey: queryKeys.schools.options(),
+    queryFn: () => schoolsApi.options(),
+    enabled: isEditing,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  useEffect(() => {
+    if (demand && !isEditing) {
+      syncFormFromDemand(demand);
     }
-  }, [demandId, syncFormFromDemand]);
+  }, [demand, isEditing, syncFormFromDemand]);
 
-  useEffect(() => {
-    loadDemand();
-  }, [loadDemand]);
-
-  useEffect(() => {
-    if (!isEditing || schools.length > 0) return;
-    schoolsApi
-      .options()
-      .then(setSchools)
-      .catch(() => {});
-  }, [isEditing, schools.length]);
+  const invalidateDemandData = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.demands.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.schools.all }),
+    ]);
 
   const startEditing = () => {
     if (!demand || demand.status === 'RESOLVED') return;
@@ -211,7 +213,7 @@ export default function DemandDetailPage() {
         sacResolutionResponse:
           hasSac && sacStatus === 'RESOLVED' ? sacResolutionResponse.trim() : null,
       });
-      await loadDemand();
+      await invalidateDemandData();
       setIsEditing(false);
       setMessage(
         status === 'RESOLVED'
@@ -233,7 +235,7 @@ export default function DemandDetailPage() {
       });
       setResolveModalOpen(false);
       setIsEditing(false);
-      await loadDemand();
+      await invalidateDemandData();
       setMessage('Demanda finalizada e arquivada com sucesso.');
     } finally {
       setResolving(false);
@@ -249,7 +251,7 @@ export default function DemandDetailPage() {
         statusOptions.find((opt) => opt.value !== 'RESOLVED')?.value || 'OPEN';
       await demandsApi.update(demandId, { status: firstActive });
       setIsEditing(false);
-      await loadDemand();
+      await invalidateDemandData();
       setMessage('Demanda reaberta com sucesso. Edição liberada.');
     } finally {
       setSaving(false);
@@ -266,7 +268,7 @@ export default function DemandDetailPage() {
         content: entryContent,
       });
       setEntryContent('');
-      await loadDemand();
+      await invalidateDemandData();
     } finally {
       setAddingEntry(false);
     }
@@ -282,6 +284,7 @@ export default function DemandDetailPage() {
     setDeleteError('');
     try {
       await demandsApi.remove(demandId);
+      await invalidateDemandData();
       router.replace('/demandas');
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : 'Não foi possível excluir a demanda.');

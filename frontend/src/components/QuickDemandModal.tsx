@@ -1,14 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Mail, MessageSquare, Search, X } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
 import { contactsApi, demandsApi, schoolsApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   DEMAND_PRIORITY_LABELS,
   SAC_STATUS_LABELS,
   getLocalTodayDateString,
-  type Contact,
   type DemandCategory,
   type DemandChannel,
   type DemandPriority,
@@ -33,18 +34,16 @@ export function QuickDemandModal({
   defaultSchoolId,
   defaultHasSac = false,
 }: QuickDemandModalProps) {
+  const queryClient = useQueryClient();
   const { getGroup, getLabel } = useOptions();
   const activeStatusOptions = getGroup('DEMAND_STATUS').filter((o) => o.value !== 'RESOLVED');
   const categoryOptions = getGroup('DEMAND_CATEGORY');
   const channelOptions = getGroup('DEMAND_CHANNEL');
   const requesterTypeOptions = getGroup('REQUESTER_TYPE');
-  const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [schoolSearch, setSchoolSearch] = useState('');
   const [schoolDropdownOpen, setSchoolDropdownOpen] = useState(false);
   const schoolBoxRef = useRef<HTMLDivElement>(null);
 
-  const [contacts, setContacts] = useState<Contact[]>([]);
-  const [loadingContacts, setLoadingContacts] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -69,6 +68,20 @@ export function QuickDemandModal({
   const [sacResolvedAt, setSacResolvedAt] = useState(getLocalTodayDateString);
   const [sacResolutionResponse, setSacResolutionResponse] = useState('');
 
+  const { data: schools = [] } = useQuery({
+    queryKey: queryKeys.schools.options(),
+    queryFn: () => schoolsApi.options(),
+    enabled: open,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const { data: contacts = [], isFetching: loadingContacts } = useQuery({
+    queryKey: queryKeys.contacts.bySchool(schoolId),
+    queryFn: () => contactsApi.list({ schoolId }),
+    enabled: open && Boolean(schoolId),
+    staleTime: 2 * 60 * 1000,
+  });
+
   useEffect(() => {
     if (!open) return;
     setError('');
@@ -85,45 +98,13 @@ export function QuickDemandModal({
     } else {
       setStatus('OPEN');
     }
-
-    schoolsApi
-      .options()
-      .then((list) => {
-        setSchools(list);
-        if (defaultSchoolId) {
-          const found = list.find((s) => s.id === defaultSchoolId);
-          setSchoolSearch(found ? found.name : '');
-        }
-      })
-      .catch(() => {});
   }, [open, defaultSchoolId, defaultHasSac]);
 
   useEffect(() => {
-    if (!open) return;
-    if (!schoolId) {
-      setContacts([]);
-      setContactId('');
-      return;
-    }
-
-    let cancelled = false;
-    setLoadingContacts(true);
-    contactsApi
-      .list({ schoolId })
-      .then((list) => {
-        if (!cancelled) setContacts(list);
-      })
-      .catch(() => {
-        if (!cancelled) setContacts([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingContacts(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, schoolId]);
+    if (!open || !defaultSchoolId || schools.length === 0) return;
+    const found = schools.find((s) => s.id === defaultSchoolId);
+    if (found) setSchoolSearch(found.name);
+  }, [open, defaultSchoolId, schools]);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -184,7 +165,6 @@ export function QuickDemandModal({
     setSchoolSearch(defaultSchool ? defaultSchool.name : '');
     setSchoolDropdownOpen(false);
     setContactId('');
-    setContacts([]);
     setRequesterName('');
     setRequesterType('TEACHER');
     setChannel('WHATSAPP');
@@ -259,7 +239,11 @@ export function QuickDemandModal({
       });
 
       resetForm();
-      window.dispatchEvent(new CustomEvent('die-hub:demand-created'));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.demands.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.schools.all }),
+      ]);
       onCreated?.();
       onClose();
     } catch (err) {

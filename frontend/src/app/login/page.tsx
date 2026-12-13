@@ -2,11 +2,14 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
 import { BookOpenCheck, Lock } from 'lucide-react';
 import { authApi, saveAuthSession } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 
 export default function LoginPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -19,7 +22,9 @@ export default function LoginPage() {
 
     try {
       const response = await authApi.login(email, password);
+      queryClient.clear();
       saveAuthSession(response.accessToken, response.user);
+      queryClient.setQueryData(queryKeys.auth.me(), response.user);
       router.replace('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha na autenticação.');

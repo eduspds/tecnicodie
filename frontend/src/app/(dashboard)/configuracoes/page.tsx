@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDown,
   ArrowUp,
@@ -17,7 +18,8 @@ import {
 } from 'lucide-react';
 import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { useOptions } from '@/components/OptionsContext';
-import { authApi, getStoredUser, optionsApi, updateStoredUser } from '@/lib/api';
+import { authApi, getStoredUser, getToken, optionsApi, updateStoredUser } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   OPTION_COLOR_CLASSES,
   OPTION_COLOR_OPTIONS,
@@ -76,9 +78,9 @@ const GROUP_META: {
 ];
 
 export default function ConfiguracoesPage() {
+  const queryClient = useQueryClient();
   const { getGroup, reloadOptions, loading } = useOptions();
   const [activeTab, setActiveTab] = useState<OptionGroup | 'USERS'>('DEMAND_STATUS');
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   const [newLabel, setNewLabel] = useState('');
   const [newColor, setNewColor] = useState('sky');
@@ -94,8 +96,6 @@ export default function ConfiguracoesPage() {
   const [deletingOption, setDeletingOption] = useState(false);
 
   // Gestão de contas (somente ADMIN)
-  const [users, setUsers] = useState<ManagedUser[]>([]);
-  const [loadingUsers, setLoadingUsers] = useState(false);
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
   const [userPassword, setUserPassword] = useState('');
@@ -116,35 +116,32 @@ export default function ConfiguracoesPage() {
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    setCurrentUser(getStoredUser());
-    authApi
-      .me()
-      .then((me) => {
-        setCurrentUser(me);
-        updateStoredUser(me);
-      })
-      .catch(() => {});
-  }, []);
+  const { data: currentUser = null } = useQuery<User | null>({
+    queryKey: queryKeys.auth.me(),
+    queryFn: () => authApi.me(),
+    enabled: Boolean(getToken()),
+    staleTime: 5 * 60 * 1000,
+    initialData: () => getStoredUser() ?? undefined,
+  });
 
-  const loadUsers = useCallback(async () => {
-    if (currentUser?.role !== 'ADMIN') return;
-    setLoadingUsers(true);
-    try {
-      const list = await authApi.listUsers();
-      setUsers(list);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao carregar usuários.');
-    } finally {
-      setLoadingUsers(false);
-    }
-  }, [currentUser?.role]);
+  const {
+    data: users = [],
+    isPending: loadingUsers,
+    error: usersError,
+  } = useQuery({
+    queryKey: queryKeys.auth.users(),
+    queryFn: () => authApi.listUsers(),
+    enabled: activeTab === 'USERS' && currentUser?.role === 'ADMIN',
+  });
 
   useEffect(() => {
-    if (activeTab === 'USERS' && currentUser?.role === 'ADMIN') {
-      loadUsers();
+    if (usersError) {
+      setError(usersError instanceof Error ? usersError.message : 'Erro ao carregar usuários.');
     }
-  }, [activeTab, currentUser?.role, loadUsers]);
+  }, [usersError]);
+
+  const invalidateUsers = () =>
+    queryClient.invalidateQueries({ queryKey: queryKeys.auth.users() });
 
   const activeGroup: OptionGroup = activeTab === 'USERS' ? 'DEMAND_STATUS' : activeTab;
   const currentMeta = GROUP_META.find((g) => g.key === activeGroup) || GROUP_META[0];
@@ -245,7 +242,7 @@ export default function ConfiguracoesPage() {
       setUserPassword('');
       setUserRole('TECHNICIAN');
       setFeedback('Conta criada com sucesso! O usuário já pode acessar a plataforma.');
-      await loadUsers();
+      await invalidateUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível criar a conta.');
     } finally {
@@ -290,7 +287,7 @@ export default function ConfiguracoesPage() {
           email: updated.email,
           role: updated.role,
         };
-        setCurrentUser(nextSelf);
+        queryClient.setQueryData(queryKeys.auth.me(), nextSelf);
         updateStoredUser(nextSelf);
       }
 
@@ -300,7 +297,7 @@ export default function ConfiguracoesPage() {
           ? 'Conta atualizada e nova senha definida com sucesso.'
           : 'Conta atualizada com sucesso.',
       );
-      await loadUsers();
+      await invalidateUsers();
     } catch (err) {
       setEditUserError(err instanceof Error ? err.message : 'Não foi possível atualizar a conta.');
     } finally {
@@ -317,7 +314,7 @@ export default function ConfiguracoesPage() {
       await authApi.deleteUser(deleteUserTarget.id);
       setDeleteUserTarget(null);
       setFeedback('Conta removida com sucesso.');
-      await loadUsers();
+      await invalidateUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível excluir a conta.');
       setDeleteUserTarget(null);

@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Mail,
@@ -20,6 +21,7 @@ import { useOptions } from '@/components/OptionsContext';
 import { QuickDemandModal } from '@/components/QuickDemandModal';
 import { DemandStatusBadge } from '@/components/StatusBadge';
 import { contactsApi, schoolsApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   SCHOOL_SEGMENTS,
   SCHOOL_SEGMENT_COLORS,
@@ -37,12 +39,11 @@ import {
 export default function SchoolDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const schoolId = params.id;
   const { getGroup, getLabel } = useOptions();
   const contactRoleOptions = getGroup('CONTACT_ROLE');
 
-  const [school, setSchool] = useState<School | null>(null);
-  const [loading, setLoading] = useState(true);
   const [demandModalOpen, setDemandModalOpen] = useState(false);
 
   // Edit school modal
@@ -75,18 +76,17 @@ export default function SchoolDetailPage() {
   const [savingContact, setSavingContact] = useState(false);
   const [contactError, setContactError] = useState('');
 
-  const loadSchool = useCallback(async () => {
-    try {
-      const data = await schoolsApi.get(schoolId);
-      setSchool(data);
-    } finally {
-      setLoading(false);
-    }
-  }, [schoolId]);
+  const { data: school, isPending: loading } = useQuery({
+    queryKey: queryKeys.schools.detail(schoolId),
+    queryFn: () => schoolsApi.get(schoolId),
+  });
 
-  useEffect(() => {
-    loadSchool();
-  }, [loadSchool]);
+  const invalidateSchoolData = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.schools.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.contacts.bySchool(schoolId) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+    ]);
 
   const openEditSchool = () => {
     if (!school) return;
@@ -118,7 +118,7 @@ export default function SchoolDetailPage() {
         segments: schoolSegments,
       });
       setEditSchoolOpen(false);
-      await loadSchool();
+      await invalidateSchoolData();
     } catch (err) {
       setSchoolError(err instanceof Error ? err.message : 'Erro ao atualizar a escola.');
     } finally {
@@ -181,7 +181,7 @@ export default function SchoolDetailPage() {
       }
 
       resetContactForm();
-      await loadSchool();
+      await invalidateSchoolData();
     } catch (err) {
       setContactError(err instanceof Error ? err.message : 'Erro ao salvar funcionário.');
     } finally {
@@ -207,13 +207,14 @@ export default function SchoolDetailPage() {
     try {
       if (deleteTarget.kind === 'school') {
         await schoolsApi.remove(schoolId);
+        await invalidateSchoolData();
         router.replace('/escolas');
         return;
       }
       await contactsApi.remove(deleteTarget.id);
       if (editingContactId === deleteTarget.id) resetContactForm();
       setDeleteTarget(null);
-      await loadSchool();
+      await invalidateSchoolData();
     } catch (err) {
       setDeleteTargetError(
         err instanceof Error ? err.message : 'Não foi possível concluir a exclusão.',
@@ -728,7 +729,6 @@ export default function SchoolDetailPage() {
       <QuickDemandModal
         open={demandModalOpen}
         onClose={() => setDemandModalOpen(false)}
-        onCreated={loadSchool}
         defaultSchoolId={school.id}
       />
 

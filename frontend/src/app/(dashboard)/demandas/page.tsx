@@ -1,8 +1,9 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, CheckCircle2, Columns3, List, Plus, RotateCcw, Search } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
 import { Pagination } from '@/components/Pagination';
@@ -14,12 +15,12 @@ import {
   SacStatusBadge,
 } from '@/components/StatusBadge';
 import { demandsApi, schoolsApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   formatDate,
   type Demand,
   type DemandCategory,
   type DemandStatus,
-  type SchoolOption,
 } from '@/lib/types';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
@@ -28,6 +29,7 @@ const DEMANDS_KANBAN_LIMIT = 100;
 
 function DemandasContent() {
   const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
   const initialStatusParam = (searchParams.get('status') as DemandStatus | null) || '';
   const initialSacPending = searchParams.get('sacPending') === 'true';
 
@@ -43,19 +45,8 @@ function DemandasContent() {
     initialStatusParam === 'RESOLVED' ? 'archived' : 'active',
   );
   const [view, setView] = useState<'list' | 'kanban'>('list');
-  const [demands, setDemands] = useState<Demand[]>([]);
-  const [schools, setSchools] = useState<SchoolOption[]>([]);
-  const [tabCounts, setTabCounts] = useState<{ active: number; archived: number }>({
-    active: 0,
-    archived: 0,
-  });
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [fetching, setFetching] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const requestIdRef = useRef(0);
 
   const [resolveTarget, setResolveTarget] = useState<Demand | null>(null);
   const [resolving, setResolving] = useState(false);
@@ -71,66 +62,48 @@ function DemandasContent() {
 
   const effectiveLimit =
     tab === 'active' && view === 'kanban' ? DEMANDS_KANBAN_LIMIT : DEMANDS_LIST_LIMIT;
+  const effectivePage = tab === 'active' && view === 'kanban' ? 1 : page;
 
-  useEffect(() => {
-    schoolsApi
-      .options()
-      .then(setSchools)
-      .catch(() => {});
-  }, []);
+  const { data: schools = [] } = useQuery({
+    queryKey: queryKeys.schools.options(),
+    queryFn: () => schoolsApi.options(),
+    staleTime: 5 * 60 * 1000,
+  });
 
-  const loadData = useCallback(async () => {
-    const reqId = ++requestIdRef.current;
-    setFetching(true);
-    try {
-      const res = await demandsApi.list({
-        archived: tab === 'archived' ? 'true' : 'false',
-        status: tab === 'active' && statusFilter ? statusFilter : undefined,
-        category: categoryFilter || undefined,
-        schoolId: schoolFilter || undefined,
-        sacPending: onlyPendingSac ? 'true' : undefined,
-        search: debouncedSearch || undefined,
-        page: tab === 'active' && view === 'kanban' ? 1 : page,
-        limit: effectiveLimit,
-      });
+  const listFilters = {
+    archived: (tab === 'archived' ? 'true' : 'false') as 'true' | 'false',
+    status: tab === 'active' && statusFilter ? statusFilter : undefined,
+    category: categoryFilter || undefined,
+    schoolId: schoolFilter || undefined,
+    sacPending: (onlyPendingSac ? 'true' : undefined) as 'true' | undefined,
+    search: debouncedSearch || undefined,
+    page: effectivePage,
+    limit: effectiveLimit,
+  };
 
-      if (reqId !== requestIdRef.current) return;
-      setDemands(res.items);
-      setTotal(res.total);
-      setTotalPages(res.totalPages);
-      if (res.tabCounts) {
-        setTabCounts(res.tabCounts);
-      }
-    } finally {
-      if (reqId === requestIdRef.current) {
-        setLoading(false);
-        setFetching(false);
-      }
-    }
-  }, [
-    tab,
-    view,
-    statusFilter,
-    categoryFilter,
-    schoolFilter,
-    onlyPendingSac,
-    debouncedSearch,
-    page,
-    effectiveLimit,
-  ]);
+  const { data, isPending, isFetching } = useQuery({
+    queryKey: queryKeys.demands.list(listFilters),
+    queryFn: () => demandsApi.list(listFilters),
+    placeholderData: keepPreviousData,
+  });
+
+  const visibleDemands = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const totalPages = data?.totalPages ?? 1;
+  const tabCounts = data?.tabCounts ?? { active: 0, archived: 0 };
+  const loading = isPending && !data;
+  const fetching = isFetching && !isPending;
 
   useEffect(() => {
     setPage(1);
   }, [debouncedSearch]);
 
-  useEffect(() => {
-    loadData();
-    const handler = () => loadData();
-    window.addEventListener('die-hub:demand-created', handler);
-    return () => window.removeEventListener('die-hub:demand-created', handler);
-  }, [loadData]);
-
-  const visibleDemands = demands;
+  const invalidateDemands = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.demands.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.schools.all }),
+    ]);
 
   const handleQuickStatusChange = async (demand: Demand, nextStatus: DemandStatus) => {
     if (nextStatus === 'RESOLVED') {
@@ -138,7 +111,7 @@ function DemandasContent() {
       return;
     }
     await demandsApi.update(demand.id, { status: nextStatus });
-    await loadData();
+    await invalidateDemands();
   };
 
   const handleConfirmResolve = async (resolution: string) => {
@@ -150,7 +123,7 @@ function DemandasContent() {
         proposedResolution: resolution,
       });
       setResolveTarget(null);
-      await loadData();
+      await invalidateDemands();
     } finally {
       setResolving(false);
     }
@@ -159,7 +132,7 @@ function DemandasContent() {
   const handleReopen = async (demandId: string) => {
     const firstActive = activeStatusOptions[0]?.value || 'OPEN';
     await demandsApi.update(demandId, { status: firstActive });
-    await loadData();
+    await invalidateDemands();
   };
 
   return (
@@ -561,7 +534,7 @@ function DemandasContent() {
         />
       )}
 
-      <QuickDemandModal open={modalOpen} onClose={() => setModalOpen(false)} onCreated={loadData} />
+      <QuickDemandModal open={modalOpen} onClose={() => setModalOpen(false)} />
 
       <ResolveDemandModal
         open={Boolean(resolveTarget)}

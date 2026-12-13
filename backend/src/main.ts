@@ -14,6 +14,7 @@ async function bootstrap() {
   app.enableCors({
     origin: corsOrigins,
     credentials: true,
+    maxAge: 86400,
   });
 
   app.useGlobalPipes(

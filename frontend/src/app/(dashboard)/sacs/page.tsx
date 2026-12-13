@@ -1,39 +1,29 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, CheckCircle2, Mail, Plus, Search } from 'lucide-react';
 import { Pagination } from '@/components/Pagination';
 import { QuickDemandModal } from '@/components/QuickDemandModal';
 import { ResolveSacModal } from '@/components/ResolveSacModal';
 import { SacStatusBadge } from '@/components/StatusBadge';
 import { demandsApi, schoolsApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   SAC_STATUS_LABELS,
   formatDate,
   type Demand,
   type SacStatus,
-  type SchoolOption,
 } from '@/lib/types';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
 const SACS_PAGE_LIMIT = 12;
 
 export default function SacsPage() {
-  const [demands, setDemands] = useState<Demand[]>([]);
-  const [schools, setSchools] = useState<SchoolOption[]>([]);
-  const [counts, setCounts] = useState<{ total: number; pending: number; resolved: number }>({
-    total: 0,
-    pending: 0,
-    resolved: 0,
-  });
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [fetching, setFetching] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const requestIdRef = useRef(0);
 
   const [resolveSacTarget, setResolveSacTarget] = useState<Demand | null>(null);
   const [resolvingSac, setResolvingSac] = useState(false);
@@ -43,50 +33,52 @@ export default function SacsPage() {
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 300);
 
-  useEffect(() => {
-    schoolsApi
-      .options()
-      .then(setSchools)
-      .catch(() => {});
-  }, []);
+  const { data: schools = [] } = useQuery({
+    queryKey: queryKeys.schools.options(),
+    queryFn: () => schoolsApi.options(),
+    staleTime: 5 * 60 * 1000,
+  });
 
-  const loadData = useCallback(async () => {
-    const reqId = ++requestIdRef.current;
-    setFetching(true);
-    try {
-      const res = await demandsApi.list({
+  const sacFilters = {
+    scope: 'sacs',
+    hasSac: 'true',
+    sacStatus: sacStatusFilter === 'ALL' ? undefined : sacStatusFilter,
+    schoolId: schoolFilter || undefined,
+    search: debouncedSearch || undefined,
+    page,
+    limit: SACS_PAGE_LIMIT,
+  };
+
+  const { data, isPending, isFetching } = useQuery({
+    queryKey: queryKeys.demands.list(sacFilters),
+    queryFn: () =>
+      demandsApi.list({
         hasSac: 'true',
         sacStatus: sacStatusFilter === 'ALL' ? undefined : sacStatusFilter,
         schoolId: schoolFilter || undefined,
         search: debouncedSearch || undefined,
         page,
         limit: SACS_PAGE_LIMIT,
-      });
-      if (reqId !== requestIdRef.current) return;
-      setDemands(res.items);
-      setTotal(res.total);
-      setTotalPages(res.totalPages);
-      if (res.sacCounts) {
-        setCounts(res.sacCounts);
-      }
-    } finally {
-      if (reqId === requestIdRef.current) {
-        setLoading(false);
-        setFetching(false);
-      }
-    }
-  }, [sacStatusFilter, schoolFilter, debouncedSearch, page]);
+      }),
+    placeholderData: keepPreviousData,
+  });
+
+  const demands = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const totalPages = data?.totalPages ?? 1;
+  const counts = data?.sacCounts ?? { total: 0, pending: 0, resolved: 0 };
+  const loading = isPending && !data;
+  const fetching = isFetching && !isPending;
 
   useEffect(() => {
     setPage(1);
   }, [debouncedSearch]);
 
-  useEffect(() => {
-    loadData();
-    const handler = () => loadData();
-    window.addEventListener('die-hub:demand-created', handler);
-    return () => window.removeEventListener('die-hub:demand-created', handler);
-  }, [loadData]);
+  const invalidateSacs = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.demands.all }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.all }),
+    ]);
 
   const handleSacStatusChange = async (demand: Demand, nextSacStatus: SacStatus) => {
     if (nextSacStatus === 'RESOLVED') {
@@ -97,10 +89,10 @@ export default function SacsPage() {
       hasSac: true,
       sacStatus: nextSacStatus,
     });
-    await loadData();
+    await invalidateSacs();
   };
 
-  const handleConfirmResolveSac = async (data: {
+  const handleConfirmResolveSac = async (payload: {
     sacResolvedAt: string;
     sacResolutionResponse: string;
   }) => {
@@ -110,11 +102,11 @@ export default function SacsPage() {
       await demandsApi.update(resolveSacTarget.id, {
         hasSac: true,
         sacStatus: 'RESOLVED',
-        sacResolvedAt: data.sacResolvedAt,
-        sacResolutionResponse: data.sacResolutionResponse,
+        sacResolvedAt: payload.sacResolvedAt,
+        sacResolutionResponse: payload.sacResolutionResponse,
       });
       setResolveSacTarget(null);
-      await loadData();
+      await invalidateSacs();
     } finally {
       setResolvingSac(false);
     }
@@ -375,7 +367,6 @@ export default function SacsPage() {
       <QuickDemandModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        onCreated={loadData}
         defaultHasSac={true}
       />
 

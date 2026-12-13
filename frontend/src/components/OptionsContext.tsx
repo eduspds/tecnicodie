@@ -1,7 +1,9 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getToken, optionsApi } from '@/lib/api';
+import { queryKeys } from '@/lib/queryKeys';
 import {
   CONTACT_ROLE_LABELS,
   DEMAND_CATEGORY_LABELS,
@@ -55,27 +57,23 @@ const OptionsContext = createContext<OptionsContextValue>({
 });
 
 export function OptionsProvider({ children }: { children: React.ReactNode }) {
-  const [options, setOptions] = useState<AppOption[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const reloadOptions = useCallback(async () => {
-    if (!getToken()) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const list = await optionsApi.list();
-      setOptions(list);
-    } catch {
-      // Fallback silencioso para mapas locais caso a chamada falhe
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const queryClient = useQueryClient();
+  const [hasToken, setHasToken] = useState(false);
 
   useEffect(() => {
-    reloadOptions();
-  }, [reloadOptions]);
+    setHasToken(Boolean(getToken()));
+  }, []);
+
+  const { data: options = [], isPending } = useQuery({
+    queryKey: queryKeys.options.all,
+    queryFn: () => optionsApi.list(),
+    enabled: hasToken,
+    staleTime: 10 * 60 * 1000,
+  });
+
+  const reloadOptions = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: queryKeys.options.all });
+  }, [queryClient]);
 
   const value = useMemo<OptionsContextValue>(() => {
     const getGroup = (group: OptionGroup): AppOption[] => {
@@ -103,13 +101,13 @@ export function OptionsProvider({ children }: { children: React.ReactNode }) {
 
     return {
       options,
-      loading,
+      loading: hasToken && isPending,
       getGroup,
       getLabel,
       getBadgeClass,
       reloadOptions,
     };
-  }, [options, loading, reloadOptions]);
+  }, [options, hasToken, isPending, reloadOptions]);
 
   return <OptionsContext.Provider value={value}>{children}</OptionsContext.Provider>;
 }
