@@ -1,0 +1,174 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  TECHNICIAN
+  ADMIN
+}
+
+enum DemandPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum SacStatus {
+  NONE
+  PENDING
+  IN_ANALYSIS
+  RESOLVED
+}
+
+enum DemandEntryType {
+  WHATSAPP_LOG
+  NOTE
+  BOSS_VALIDATION
+  SAC_UPDATE
+  STATUS_CHANGE
+}
+
+model User {
+  id                String             @id @default(cuid())
+  name              String
+  email             String             @unique
+  passwordHash      String
+  role              UserRole           @default(TECHNICIAN)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  demands           Demand[]
+  knowledgeArticles KnowledgeArticle[]
+  options           AppOption[]
+}
+
+model AppOption {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group     String
+  value     String
+  label     String
+  color     String   @default("slate")
+  sortOrder Int      @default(0)
+  isSystem  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, group, value])
+  @@index([userId, group, sortOrder])
+}
+
+model School {
+  id           String    @id @default(cuid())
+  name         String
+  inepCode     String?
+  neighborhood String?
+  address      String?
+  phone        String?
+  email        String?
+  shifts       String?
+  notes        String?
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  contacts     Contact[]
+  demands      Demand[]
+
+  @@index([name])
+  @@index([neighborhood])
+}
+
+model Contact {
+  id        String   @id @default(cuid())
+  name      String
+  role      String   @default("TEACHER")
+  whatsapp  String?
+  email     String?
+  notes     String?
+  schoolId  String?
+  school    School?  @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  demands   Demand[]
+
+  @@index([schoolId])
+  @@index([name])
+}
+
+model Demand {
+  id                    String         @id @default(cuid())
+  title                 String
+  description           String
+  proposedResolution    String?
+  requesterName         String
+  requesterType         String         @default("TEACHER")
+  category              String         @default("OTHER")
+  status                String         @default("OPEN")
+  priority              DemandPriority @default(MEDIUM)
+  channel               String         @default("WHATSAPP")
+  contactedAt           DateTime       @default(now())
+  dueDate               DateTime?
+  hasSac                Boolean        @default(false)
+  sacStatus             SacStatus      @default(NONE)
+  sacEmailSubject       String?
+  sacEmailRecipient     String?
+  sacEmailSentAt        DateTime?
+  sacProtocol           String?
+  sacNotes              String?
+  sacResolvedAt         DateTime?
+  sacResolutionResponse String?
+  resolvedAt            DateTime?
+  schoolId              String?
+  school                School?        @relation(fields: [schoolId], references: [id], onDelete: SetNull)
+  contactId             String?
+  contact               Contact?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  userId                String
+  user                  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entries               DemandEntry[]
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  @@index([status])
+  @@index([dueDate])
+  @@index([schoolId])
+  @@index([userId])
+  @@index([hasSac, sacStatus])
+}
+
+model DemandEntry {
+  id         String          @id @default(cuid())
+  demandId   String
+  demand     Demand          @relation(fields: [demandId], references: [id], onDelete: Cascade)
+  type       DemandEntryType @default(NOTE)
+  content    String
+  occurredAt DateTime        @default(now())
+  createdAt  DateTime        @default(now())
+
+  @@index([demandId, occurredAt])
+}
+
+model KnowledgeArticle {
+  id            String   @id @default(cuid())
+  title         String
+  category      String   @default("GENERAL_NOTE")
+  referenceCode String?
+  effectiveYear Int?
+  content       String
+  tags          String[]
+  externalUrl   String?
+  isPinned      Boolean  @default(false)
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([category])
+  @@index([isPinned])
+}

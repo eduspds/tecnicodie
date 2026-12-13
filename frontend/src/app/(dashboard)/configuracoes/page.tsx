@@ -1,0 +1,434 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Lock,
+  Pencil,
+  Plus,
+  Settings,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useOptions } from '@/components/OptionsContext';
+import { optionsApi } from '@/lib/api';
+import {
+  OPTION_COLOR_CLASSES,
+  OPTION_COLOR_OPTIONS,
+  type AppOption,
+  type OptionGroup,
+} from '@/lib/types';
+
+const GROUP_META: {
+  key: OptionGroup;
+  section: string;
+  title: string;
+  description: string;
+  hasColors?: boolean;
+}[] = [
+  {
+    key: 'DEMAND_STATUS',
+    section: 'Demandas',
+    title: 'Status das Demandas',
+    description:
+      'Define as opções de andamento e as colunas do Kanban. A opção "Resolvida" é reservada para o arquivamento automático.',
+    hasColors: true,
+  },
+  {
+    key: 'DEMAND_CATEGORY',
+    section: 'Demandas',
+    title: 'Categorias de Demandas',
+    description: 'Assuntos recorrentes para classificar suas demandas (ex: Reset de Senha, Sistema).',
+  },
+  {
+    key: 'DEMAND_CHANNEL',
+    section: 'Demandas',
+    title: 'Canais de Atendimento',
+    description: 'Meios por onde escolas e responsáveis entram em contato (ex: WhatsApp, Presencial).',
+  },
+  {
+    key: 'REQUESTER_TYPE',
+    section: 'Demandas',
+    title: 'Perfil do Solicitante',
+    description: 'Quem solicitou o atendimento (ex: Diretor, Professor, Mãe / Pai).',
+  },
+  {
+    key: 'CONTACT_ROLE',
+    section: 'Escolas',
+    title: 'Cargos de Funcionários',
+    description: 'Cargos exibidos na ficha das escolas ao cadastrar sua equipe de contato.',
+  },
+  {
+    key: 'KNOWLEDGE_CATEGORY',
+    section: 'Meu Guia DIE',
+    title: 'Categorias do Guia',
+    description: 'Abas para organizar regras, portarias, carga horária e anotações.',
+  },
+];
+
+export default function ConfiguracoesPage() {
+  const { getGroup, reloadOptions, loading } = useOptions();
+  const [activeGroup, setActiveGroup] = useState<OptionGroup>('DEMAND_STATUS');
+
+  const [newLabel, setNewLabel] = useState('');
+  const [newColor, setNewColor] = useState('sky');
+  const [creating, setCreating] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLabel, setEditLabel] = useState('');
+  const [editColor, setEditColor] = useState('slate');
+  const [savingId, setSavingId] = useState<string | null>(null);
+
+  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState('');
+
+  const currentMeta = GROUP_META.find((g) => g.key === activeGroup) || GROUP_META[0];
+  const groupItems = getGroup(activeGroup);
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newLabel.trim();
+    if (!cleaned) return;
+    setCreating(true);
+    setError('');
+    setFeedback('');
+
+    try {
+      await optionsApi.create({
+        group: activeGroup,
+        label: cleaned,
+        color: currentMeta.hasColors ? newColor : 'slate',
+      });
+      setNewLabel('');
+      await reloadOptions();
+      setFeedback('Opção adicionada com sucesso.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível adicionar a opção.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const startEdit = (item: AppOption) => {
+    setEditingId(item.id);
+    setEditLabel(item.label);
+    setEditColor(item.color || 'slate');
+    setError('');
+    setFeedback('');
+  };
+
+  const handleSaveEdit = async (item: AppOption) => {
+    const cleaned = editLabel.trim();
+    if (!cleaned) return;
+    setSavingId(item.id);
+    setError('');
+
+    try {
+      await optionsApi.update(item.id, {
+        label: cleaned,
+        ...(currentMeta.hasColors ? { color: editColor } : {}),
+      });
+      setEditingId(null);
+      await reloadOptions();
+      setFeedback('Opção atualizada.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao atualizar opção.');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleDelete = async (item: AppOption) => {
+    if (item.isSystem) return;
+    if (
+      !window.confirm(
+        `Deseja excluir a opção "${item.label}"? Registros antigos continuarão preservados.`,
+      )
+    ) {
+      return;
+    }
+
+    setError('');
+    setFeedback('');
+    try {
+      await optionsApi.remove(item.id);
+      await reloadOptions();
+      setFeedback('Opção excluída.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao excluir opção.');
+    }
+  };
+
+  const handleMove = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= groupItems.length) return;
+
+    const current = groupItems[index];
+    const target = groupItems[targetIndex];
+    if (current.isSystem || target.isSystem) return;
+
+    setError('');
+    try {
+      const currentOrder = current.sortOrder || index + 1;
+      const targetOrder = target.sortOrder || targetIndex + 1;
+      await Promise.all([
+        optionsApi.update(current.id, { sortOrder: targetOrder === currentOrder ? targetIndex + 1 : targetOrder }),
+        optionsApi.update(target.id, { sortOrder: currentOrder === targetOrder ? index + 1 : currentOrder }),
+      ]);
+      await reloadOptions();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível reordenar.');
+    }
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-5">
+      <div>
+        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
+          <Settings className="h-6 w-6 text-brand-600" />
+          Configurações da Plataforma
+        </h1>
+        <p className="text-sm text-slate-500">
+          Personalize status, categorias, canais, perfis e cargos conforme a necessidade da sua
+          rotina na DIE.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
+        {/* Menu de grupos */}
+        <aside className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+          {GROUP_META.map((group) => {
+            const active = group.key === activeGroup;
+            return (
+              <button
+                key={group.key}
+                type="button"
+                onClick={() => {
+                  setActiveGroup(group.key);
+                  setEditingId(null);
+                  setError('');
+                  setFeedback('');
+                }}
+                className={`shrink-0 rounded-xl border px-3.5 py-2.5 text-left transition lg:w-full ${
+                  active
+                    ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <p
+                  className={`text-[10px] font-bold uppercase tracking-wider ${
+                    active ? 'text-slate-300' : 'text-slate-400'
+                  }`}
+                >
+                  {group.section}
+                </p>
+                <p className="text-sm font-semibold">{group.title}</p>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Painel do grupo selecionado */}
+        <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-brand-600">
+              {currentMeta.section}
+            </p>
+            <h2 className="text-lg font-bold text-slate-900">{currentMeta.title}</h2>
+            <p className="mt-1 text-sm text-slate-500">{currentMeta.description}</p>
+          </div>
+
+          {error && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
+              {error}
+            </div>
+          )}
+
+          {feedback && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+              {feedback}
+            </div>
+          )}
+
+          {/* Adicionar nova opção */}
+          <form onSubmit={handleAdd} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <p className="mb-3 text-xs text-slate-500">
+              Campos marcados com <span className="font-bold text-rose-600">*</span> são
+              obrigatórios.
+            </p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className={currentMeta.hasColors ? 'sm:col-span-6' : 'sm:col-span-9'}>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Nome da nova opção <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newLabel}
+                  onChange={(e) => setNewLabel(e.target.value)}
+                  placeholder="Ex: Aguardando TI, Reunião pedagógica..."
+                  className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none"
+                />
+              </div>
+
+              {currentMeta.hasColors && (
+                <div className="sm:col-span-3">
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                    Cor <span className="font-normal normal-case text-slate-400">(opcional)</span>
+                  </label>
+                  <select
+                    value={newColor}
+                    onChange={(e) => setNewColor(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  >
+                    {OPTION_COLOR_OPTIONS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex items-end sm:col-span-3">
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-brand-600 px-4 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+                >
+                  <Plus className="h-4 w-4" />
+                  {creating ? 'Adicionando...' : 'Adicionar'}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Lista de opções */}
+          {loading ? (
+            <p className="text-sm text-slate-500">Carregando opções...</p>
+          ) : (
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {groupItems.map((item, idx) => {
+                const isEditing = editingId === item.id;
+                const badgeClass = OPTION_COLOR_CLASSES[item.color] || OPTION_COLOR_CLASSES.slate;
+                const canMoveUp = idx > 0 && !item.isSystem && !groupItems[idx - 1]?.isSystem;
+                const canMoveDown =
+                  idx < groupItems.length - 1 &&
+                  !item.isSystem &&
+                  !groupItems[idx + 1]?.isSystem;
+
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-col justify-between gap-3 p-3.5 sm:flex-row sm:items-center"
+                  >
+                    {isEditing ? (
+                      <div className="flex flex-1 flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={editLabel}
+                          onChange={(e) => setEditLabel(e.target.value)}
+                          className="h-9 flex-1 rounded-lg border border-slate-300 px-3 text-sm"
+                        />
+                        {currentMeta.hasColors && (
+                          <select
+                            value={editColor}
+                            onChange={(e) => setEditColor(e.target.value)}
+                            className="h-9 rounded-lg border border-slate-300 px-2.5 text-sm"
+                          >
+                            {OPTION_COLOR_OPTIONS.map((c) => (
+                              <option key={c.value} value={c.value}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingId === item.id}
+                          onClick={() => handleSaveEdit(item)}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Salvar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}
+                          >
+                            {item.label}
+                          </span>
+                          {item.isSystem && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                              <Lock className="h-3 w-3" />
+                              Sistema (Arquivamento)
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={!canMoveUp}
+                            onClick={() => handleMove(idx, -1)}
+                            title="Mover para cima"
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canMoveDown}
+                            onClick={() => handleMove(idx, 1)}
+                            title="Mover para baixo"
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => startEdit(item)}
+                            title="Editar nome/cor"
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-brand-600"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={item.isSystem}
+                            onClick={() => handleDelete(item)}
+                            title={
+                              item.isSystem
+                                ? 'Opção reservada do sistema'
+                                : 'Excluir opção'
+                            }
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-30"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
