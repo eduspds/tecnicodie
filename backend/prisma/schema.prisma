@@ -75,6 +75,7 @@ model School {
   email        String?
   shifts       String?
   notes        String?
+  segments     String[]  @default([])
   isActive     Boolean   @default(true)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt

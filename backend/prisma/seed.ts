@@ -16,7 +16,7 @@ async function main() {
     where: { email: 'tecnico@die.local' },
     update: {},
     create: {
-      name: 'Técnico DIE - Anos Iniciais',
+      name: 'Técnico DIE',
       email: 'tecnico@die.local',
       passwordHash,
       role: UserRole.TECHNICIAN,
@@ -82,7 +82,7 @@ async function main() {
       role: 'COORDINATOR',
       whatsapp: '75999990003',
       schoolId: escolaMariaQuiteria.id,
-      notes: 'Coordenador pedagógico dos Anos Iniciais.',
+      notes: 'Coordenador pedagógico.',
     },
   });
 

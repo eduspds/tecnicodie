@@ -13,13 +13,17 @@ import type {
   DemandsPaginatedResponse,
   KnowledgeArticle,
   KnowledgeCategory,
+  ManagedUser,
   OptionGroup,
   PaginatedResponse,
   RequesterType,
   SacStatus,
   School,
   SchoolOption,
+  SchoolSegment,
+  SchoolsPaginatedResponse,
   User,
+  UserRole,
 } from './types';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -44,6 +48,10 @@ export function getStoredUser(): User | null {
 
 export function saveAuthSession(accessToken: string, user: User) {
   localStorage.setItem(TOKEN_KEY, accessToken);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+}
+
+export function updateStoredUser(user: User) {
   localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
 
@@ -112,12 +120,15 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
-  register: (name: string, email: string, password: string) =>
-    apiFetch<{ accessToken: string; user: User }>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ name, email, password }),
-    }),
   me: () => apiFetch<User>('/auth/me'),
+  listUsers: () => apiFetch<ManagedUser[]>('/auth/users'),
+  createUser: (data: { name: string; email: string; password: string; role?: UserRole }) =>
+    apiFetch<ManagedUser>('/auth/users', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  deleteUser: (id: string) =>
+    apiFetch<{ deleted: boolean }>(`/auth/users/${id}`, { method: 'DELETE' }),
 };
 
 export const dashboardApi = {
@@ -126,9 +137,20 @@ export const dashboardApi = {
 };
 
 export const schoolsApi = {
-  options: () => apiFetch<SchoolOption[]>('/schools/options'),
-  list: (filters?: { search?: string; page?: number; limit?: number }) =>
-    apiFetch<PaginatedResponse<School>>(`/schools${toQueryString(filters ?? {})}`),
+  options: (segment?: string) =>
+    apiFetch<SchoolOption[]>(`/schools/options${toQueryString({ segment })}`),
+  list: (filters?: { search?: string; segment?: string; page?: number; limit?: number }) =>
+    apiFetch<SchoolsPaginatedResponse>(`/schools${toQueryString(filters ?? {})}`),
+  bulkAssignSegments: (data: {
+    schoolIds?: string[];
+    applyToUnassigned?: boolean;
+    segments: SchoolSegment[];
+    mode?: 'ADD' | 'REPLACE';
+  }) =>
+    apiFetch<{ updatedCount: number }>('/schools/bulk-segments', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
   get: (id: string) => apiFetch<School>(`/schools/${id}`),
   create: (data: Partial<School> & { name: string }) =>
     apiFetch<School>('/schools', { method: 'POST', body: JSON.stringify(data) }),

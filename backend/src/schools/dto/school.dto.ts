@@ -1,6 +1,25 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsEmail, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+} from 'class-validator';
+
+export const SCHOOL_SEGMENT_CODES = [
+  'EDUCACAO_INFANTIL',
+  'ANOS_INICIAIS',
+  'ANOS_FINAIS',
+  'ZONA_RURAL',
+] as const;
+
+export type SchoolSegmentCode = (typeof SCHOOL_SEGMENT_CODES)[number];
 
 const emptyToUndefined = ({ value }: { value: unknown }) =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
@@ -57,6 +76,12 @@ export class CreateSchoolDto {
   @IsString()
   notes?: string;
 
+  @ApiPropertyOptional({ example: ['ANOS_INICIAIS'], type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsIn(SCHOOL_SEGMENT_CODES, { each: true, message: 'Segmento inválido.' })
+  segments?: string[];
+
   @ApiPropertyOptional({ default: true })
   @IsOptional()
   @IsBoolean()
@@ -64,3 +89,27 @@ export class CreateSchoolDto {
 }
 
 export class UpdateSchoolDto extends PartialType(CreateSchoolDto) {}
+
+export class BulkAssignSchoolSegmentsDto {
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  schoolIds?: string[];
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  applyToUnassigned?: boolean;
+
+  @ApiProperty({ example: ['ANOS_INICIAIS'], type: [String] })
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Selecione ao menos um segmento.' })
+  @IsIn(SCHOOL_SEGMENT_CODES, { each: true, message: 'Segmento inválido.' })
+  segments!: string[];
+
+  @ApiPropertyOptional({ enum: ['ADD', 'REPLACE'], default: 'ADD' })
+  @IsOptional()
+  @IsIn(['ADD', 'REPLACE'])
+  mode?: 'ADD' | 'REPLACE';
+}

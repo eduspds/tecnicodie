@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Calendar, CheckCircle2, Mail, Plus, Search } from 'lucide-react';
 import { Pagination } from '@/components/Pagination';
@@ -33,6 +33,7 @@ export default function SacsPage() {
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const requestIdRef = useRef(0);
 
   const [resolveSacTarget, setResolveSacTarget] = useState<Demand | null>(null);
   const [resolvingSac, setResolvingSac] = useState(false);
@@ -50,6 +51,7 @@ export default function SacsPage() {
   }, []);
 
   const loadData = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setFetching(true);
     try {
       const res = await demandsApi.list({
@@ -60,6 +62,7 @@ export default function SacsPage() {
         page,
         limit: SACS_PAGE_LIMIT,
       });
+      if (reqId !== requestIdRef.current) return;
       setDemands(res.items);
       setTotal(res.total);
       setTotalPages(res.totalPages);
@@ -67,8 +70,10 @@ export default function SacsPage() {
         setCounts(res.sacCounts);
       }
     } finally {
-      setLoading(false);
-      setFetching(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetching(false);
+      }
     }
   }, [sacStatusFilter, schoolFilter, debouncedSearch, page]);
 

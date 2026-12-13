@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, CheckCircle2, Lock, Mail, MessageSquare, RotateCcw, Save, Send, Trash2 } from 'lucide-react';
+import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { useOptions } from '@/components/OptionsContext';
 import { ResolveDemandModal } from '@/components/ResolveDemandModal';
 import {
@@ -46,6 +47,9 @@ export default function DemandDetailPage() {
   const [saving, setSaving] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [resolveModalOpen, setResolveModalOpen] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -225,10 +229,22 @@ export default function DemandDetailPage() {
     }
   };
 
-  const handleDelete = async () => {
-    if (!window.confirm('Deseja realmente excluir esta demanda e todo o seu histórico?')) return;
-    await demandsApi.remove(demandId);
-    router.replace('/demandas');
+  const handleDelete = () => {
+    setDeleteError('');
+    setDeleteModalOpen(true);
+  };
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await demandsApi.remove(demandId);
+      router.replace('/demandas');
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Não foi possível excluir a demanda.');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   if (loading) {
@@ -715,6 +731,16 @@ export default function DemandDetailPage() {
         submitting={resolving}
         onClose={() => setResolveModalOpen(false)}
         onConfirm={handleConfirmResolve}
+      />
+
+      <ConfirmDeleteModal
+        open={deleteModalOpen}
+        title="Excluir esta demanda?"
+        description={`A demanda "${demand.title}" e todo o seu histórico serão removidos permanentemente.`}
+        loading={deleting}
+        error={deleteError}
+        onClose={() => setDeleteModalOpen(false)}
+        onConfirm={confirmDelete}
       />
     </div>
   );

@@ -39,9 +39,16 @@ export class KnowledgeController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
+    const cleanedYear = effectiveYear?.trim();
+    const parsedYear = cleanedYear ? Number(cleanedYear) : undefined;
+    const validYear =
+      parsedYear !== undefined && Number.isInteger(parsedYear) && parsedYear > 0
+        ? parsedYear
+        : undefined;
+
     return this.knowledgeService.findAll(user.userId, {
       category,
-      effectiveYear: effectiveYear ? Number(effectiveYear) : undefined,
+      effectiveYear: validYear,
       search,
       pinnedOnly: pinnedOnly === 'true',
       page,

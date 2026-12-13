@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -9,16 +9,23 @@ import {
   Pencil,
   Plus,
   Settings,
+  Shield,
   Trash2,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
+import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { useOptions } from '@/components/OptionsContext';
-import { optionsApi } from '@/lib/api';
+import { authApi, getStoredUser, optionsApi, updateStoredUser } from '@/lib/api';
 import {
   OPTION_COLOR_CLASSES,
   OPTION_COLOR_OPTIONS,
   type AppOption,
+  type ManagedUser,
   type OptionGroup,
+  type User,
+  type UserRole,
 } from '@/lib/types';
 
 const GROUP_META: {
@@ -70,7 +77,8 @@ const GROUP_META: {
 
 export default function ConfiguracoesPage() {
   const { getGroup, reloadOptions, loading } = useOptions();
-  const [activeGroup, setActiveGroup] = useState<OptionGroup>('DEMAND_STATUS');
+  const [activeTab, setActiveTab] = useState<OptionGroup | 'USERS'>('DEMAND_STATUS');
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   const [newLabel, setNewLabel] = useState('');
   const [newColor, setNewColor] = useState('sky');
@@ -81,9 +89,55 @@ export default function ConfiguracoesPage() {
   const [editColor, setEditColor] = useState('slate');
   const [savingId, setSavingId] = useState<string | null>(null);
 
+  // Modal de confirmação de exclusão de opção
+  const [deleteOptionTarget, setDeleteOptionTarget] = useState<AppOption | null>(null);
+  const [deletingOption, setDeletingOption] = useState(false);
+
+  // Gestão de contas (somente ADMIN)
+  const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [userName, setUserName] = useState('');
+  const [userEmail, setUserEmail] = useState('');
+  const [userPassword, setUserPassword] = useState('');
+  const [userRole, setUserRole] = useState<UserRole>('TECHNICIAN');
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [deleteUserTarget, setDeleteUserTarget] = useState<ManagedUser | null>(null);
+  const [deletingUser, setDeletingUser] = useState(false);
+
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    setCurrentUser(getStoredUser());
+    authApi
+      .me()
+      .then((me) => {
+        setCurrentUser(me);
+        updateStoredUser(me);
+      })
+      .catch(() => {});
+  }, []);
+
+  const loadUsers = useCallback(async () => {
+    if (currentUser?.role !== 'ADMIN') return;
+    setLoadingUsers(true);
+    try {
+      const list = await authApi.listUsers();
+      setUsers(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar usuários.');
+    } finally {
+      setLoadingUsers(false);
+    }
+  }, [currentUser?.role]);
+
+  useEffect(() => {
+    if (activeTab === 'USERS' && currentUser?.role === 'ADMIN') {
+      loadUsers();
+    }
+  }, [activeTab, currentUser?.role, loadUsers]);
+
+  const activeGroup: OptionGroup = activeTab === 'USERS' ? 'DEMAND_STATUS' : activeTab;
   const currentMeta = GROUP_META.find((g) => g.key === activeGroup) || GROUP_META[0];
   const groupItems = getGroup(activeGroup);
 
@@ -140,24 +194,71 @@ export default function ConfiguracoesPage() {
     }
   };
 
-  const handleDelete = async (item: AppOption) => {
+  const handleDelete = (item: AppOption) => {
     if (item.isSystem) return;
-    if (
-      !window.confirm(
-        `Deseja excluir a opção "${item.label}"? Registros antigos continuarão preservados.`,
-      )
-    ) {
-      return;
-    }
+    setError('');
+    setFeedback('');
+    setDeleteOptionTarget(item);
+  };
 
+  const confirmDeleteOption = async () => {
+    if (!deleteOptionTarget) return;
+    setDeletingOption(true);
     setError('');
     setFeedback('');
     try {
-      await optionsApi.remove(item.id);
+      await optionsApi.remove(deleteOptionTarget.id);
+      setDeleteOptionTarget(null);
       await reloadOptions();
       setFeedback('Opção excluída.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao excluir opção.');
+      setDeleteOptionTarget(null);
+    } finally {
+      setDeletingOption(false);
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingUser(true);
+    setError('');
+    setFeedback('');
+    try {
+      await authApi.createUser({
+        name: userName.trim(),
+        email: userEmail.trim(),
+        password: userPassword,
+        role: userRole,
+      });
+      setUserName('');
+      setUserEmail('');
+      setUserPassword('');
+      setUserRole('TECHNICIAN');
+      setFeedback('Conta criada com sucesso! O usuário já pode acessar a plataforma.');
+      await loadUsers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível criar a conta.');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const confirmDeleteUser = async () => {
+    if (!deleteUserTarget) return;
+    setDeletingUser(true);
+    setError('');
+    setFeedback('');
+    try {
+      await authApi.deleteUser(deleteUserTarget.id);
+      setDeleteUserTarget(null);
+      setFeedback('Conta removida com sucesso.');
+      await loadUsers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível excluir a conta.');
+      setDeleteUserTarget(null);
+    } finally {
+      setDeletingUser(false);
     }
   };
 
@@ -200,13 +301,13 @@ export default function ConfiguracoesPage() {
         {/* Menu de grupos */}
         <aside className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
           {GROUP_META.map((group) => {
-            const active = group.key === activeGroup;
+            const active = activeTab === group.key;
             return (
               <button
                 key={group.key}
                 type="button"
                 onClick={() => {
-                  setActiveGroup(group.key);
+                  setActiveTab(group.key);
                   setEditingId(null);
                   setError('');
                   setFeedback('');
@@ -228,9 +329,198 @@ export default function ConfiguracoesPage() {
               </button>
             );
           })}
+
+          {currentUser?.role === 'ADMIN' && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('USERS');
+                setEditingId(null);
+                setError('');
+                setFeedback('');
+              }}
+              className={`shrink-0 rounded-xl border px-3.5 py-2.5 text-left transition lg:w-full ${
+                activeTab === 'USERS'
+                  ? 'border-brand-700 bg-brand-700 text-white shadow-sm'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <p
+                className={`text-[10px] font-bold uppercase tracking-wider ${
+                  activeTab === 'USERS' ? 'text-brand-100' : 'text-brand-600'
+                }`}
+              >
+                Administração
+              </p>
+              <p className="flex items-center gap-1.5 text-sm font-semibold">
+                <Users className="h-4 w-4" />
+                Usuários / Contas
+              </p>
+            </button>
+          )}
         </aside>
 
         {/* Painel do grupo selecionado */}
+        {activeTab === 'USERS' && currentUser?.role === 'ADMIN' ? (
+          <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-brand-600">
+                Administração
+              </p>
+              <h2 className="text-lg font-bold text-slate-900">Gerenciamento de Contas</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Crie e gerencie os acessos dos técnicos da DIE. O cadastro público fica desabilitado
+                na tela de login.
+              </p>
+            </div>
+
+            {error && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
+                {error}
+              </div>
+            )}
+
+            {feedback && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
+                {feedback}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleCreateUser}
+              className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"
+            >
+              <p className="text-xs text-slate-500">
+                Campos marcados com <span className="font-bold text-rose-600">*</span> são
+                obrigatórios.
+              </p>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                    Nome completo <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={userName}
+                    onChange={(e) => setUserName(e.target.value)}
+                    placeholder="Ex: Ledy Kleia"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                    E-mail de acesso <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={userEmail}
+                    onChange={(e) => setUserEmail(e.target.value)}
+                    placeholder="colega@seduc.feiradesantana.ba.gov.br"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                    Senha inicial (mín. 6 caracteres) <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={userPassword}
+                    onChange={(e) => setUserPassword(e.target.value)}
+                    placeholder="Defina uma senha inicial"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-brand-500 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                    Perfil <span className="text-rose-600">*</span>
+                  </label>
+                  <select
+                    value={userRole}
+                    onChange={(e) => setUserRole(e.target.value as UserRole)}
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  >
+                    <option value="TECHNICIAN">Técnico DIE</option>
+                    <option value="ADMIN">Administrador</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="submit"
+                  disabled={creatingUser}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  {creatingUser ? 'Criando conta...' : 'Criar Conta'}
+                </button>
+              </div>
+            </form>
+
+            {loadingUsers ? (
+              <p className="text-sm text-slate-500">Carregando contas cadastradas...</p>
+            ) : (
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                {users.map((u) => {
+                  const isSelf = u.id === currentUser.id;
+                  return (
+                    <div
+                      key={u.id}
+                      className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900">{u.name}</span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                              u.role === 'ADMIN'
+                                ? 'border-brand-200 bg-brand-50 text-brand-700'
+                                : 'border-slate-200 bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {u.role === 'ADMIN' && <Shield className="h-3 w-3" />}
+                            {u.role === 'ADMIN' ? 'Administrador' : 'Técnico'}
+                          </span>
+                          {isSelf && (
+                            <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                              Você
+                            </span>
+                          )}
+                        </div>
+                        <p className="truncate text-xs text-slate-500">{u.email}</p>
+                        {u._count && (
+                          <p className="text-[11px] text-slate-400">
+                            {u._count.demands} demanda(s) • {u._count.knowledgeArticles} conteúdo(s)
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSelf}
+                        onClick={() => setDeleteUserTarget(u)}
+                        title={isSelf ? 'Você não pode excluir sua própria conta' : 'Excluir conta'}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-35"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Excluir
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : (
         <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-wide text-brand-600">
@@ -428,7 +718,26 @@ export default function ConfiguracoesPage() {
             </div>
           )}
         </section>
+        )}
       </div>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteOptionTarget)}
+        title="Excluir esta opção?"
+        description={`A opção "${deleteOptionTarget?.label || ''}" será removida das listas de seleção. Registros antigos que já a utilizam serão preservados.`}
+        loading={deletingOption}
+        onClose={() => setDeleteOptionTarget(null)}
+        onConfirm={confirmDeleteOption}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteUserTarget)}
+        title="Excluir conta de usuário?"
+        description={`A conta "${deleteUserTarget?.name || ''}" (${deleteUserTarget?.email || ''}) e todos os seus dados pessoais serão removidos permanentemente.`}
+        loading={deletingUser}
+        onClose={() => setDeleteUserTarget(null)}
+        onConfirm={confirmDeleteUser}
+      />
     </div>
   );
 }

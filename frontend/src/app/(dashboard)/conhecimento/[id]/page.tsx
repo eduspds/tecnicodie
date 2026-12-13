@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, ExternalLink, Pin, Save, Trash2 } from 'lucide-react';
+import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { useOptions } from '@/components/OptionsContext';
 import { knowledgeApi } from '@/lib/api';
 import {
@@ -21,6 +22,9 @@ export default function KnowledgeDetailPage() {
   const [article, setArticle] = useState<KnowledgeArticle | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const [feedback, setFeedback] = useState('');
 
   const [title, setTitle] = useState('');
@@ -80,10 +84,22 @@ export default function KnowledgeDetailPage() {
     }
   };
 
-  const handleDelete = async () => {
-    if (!window.confirm('Deseja excluir este conteúdo do Meu Guia DIE?')) return;
-    await knowledgeApi.remove(articleId);
-    router.replace('/conhecimento');
+  const handleDelete = () => {
+    setDeleteError('');
+    setDeleteOpen(true);
+  };
+
+  const confirmDelete = async () => {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await knowledgeApi.remove(articleId);
+      router.replace('/conhecimento');
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Não foi possível excluir o conteúdo.');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   if (loading) return <p className="text-sm text-slate-500">Carregando conteúdo...</p>;
@@ -252,6 +268,16 @@ export default function KnowledgeDetailPage() {
           </button>
         </div>
       </form>
+
+      <ConfirmDeleteModal
+        open={deleteOpen}
+        title="Excluir conteúdo do Meu Guia DIE?"
+        description={`O conteúdo "${article.title}" será removido permanentemente da base de conhecimento.`}
+        loading={deleting}
+        error={deleteError}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }

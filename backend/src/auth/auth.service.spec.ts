@@ -1,6 +1,12 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
+import { UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from './auth.service';
@@ -10,7 +16,9 @@ describe('AuthService', () => {
   let prisma: {
     user: {
       findUnique: jest.Mock;
+      findMany: jest.Mock;
       create: jest.Mock;
+      delete: jest.Mock;
     };
   };
   let jwtService: { sign: jest.Mock };
@@ -19,7 +27,9 @@ describe('AuthService', () => {
     prisma = {
       user: {
         findUnique: jest.fn(),
+        findMany: jest.fn(),
         create: jest.fn(),
+        delete: jest.fn(),
       },
     };
     jwtService = {
@@ -76,15 +86,66 @@ describe('AuthService', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 
-  it('deve lançar ConflictException ao registrar e-mail já cadastrado', async () => {
-    prisma.user.findUnique.mockResolvedValue({ id: 'user-1' });
+  it('deve permitir ADMIN criar nova conta', async () => {
+    prisma.user.findUnique
+      .mockResolvedValueOnce({ id: 'admin-1', role: UserRole.ADMIN })
+      .mockResolvedValueOnce(null);
+    prisma.user.create.mockResolvedValue({
+      id: 'user-2',
+      name: 'Colega DIE',
+      email: 'colega@seduc.ba.gov.br',
+      role: UserRole.TECHNICIAN,
+      createdAt: new Date(),
+    });
+
+    const created = await service.createUserByAdmin('admin-1', {
+      name: 'Colega DIE',
+      email: 'COLEGA@seduc.ba.gov.br',
+      password: '123456',
+    });
+
+    expect(created.email).toBe('colega@seduc.ba.gov.br');
+    expect(prisma.user.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          email: 'colega@seduc.ba.gov.br',
+          role: UserRole.TECHNICIAN,
+        }),
+      }),
+    );
+  });
+
+  it('deve bloquear criação de conta quando solicitante não for ADMIN', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce({ id: 'tech-1', role: UserRole.TECHNICIAN });
 
     await expect(
-      service.register({
+      service.createUserByAdmin('tech-1', {
+        name: 'Outro',
+        email: 'outro@die.local',
+        password: '123456',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it('deve lançar ConflictException ao criar usuário com e-mail já cadastrado', async () => {
+    prisma.user.findUnique
+      .mockResolvedValueOnce({ id: 'admin-1', role: UserRole.ADMIN })
+      .mockResolvedValueOnce({ id: 'user-1' });
+
+    await expect(
+      service.createUserByAdmin('admin-1', {
         name: 'Outro',
         email: 'tecnico@die.local',
         password: '123456',
       }),
     ).rejects.toThrow(ConflictException);
+  });
+
+  it('deve impedir que ADMIN exclua a própria conta', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce({ id: 'admin-1', role: UserRole.ADMIN });
+
+    await expect(service.deleteUser('admin-1', 'admin-1')).rejects.toThrow(BadRequestException);
+    expect(prisma.user.delete).not.toHaveBeenCalled();
   });
 });

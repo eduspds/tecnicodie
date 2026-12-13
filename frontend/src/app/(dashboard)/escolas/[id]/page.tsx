@@ -15,11 +15,15 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { ConfirmDeleteModal } from '@/components/ConfirmDeleteModal';
 import { useOptions } from '@/components/OptionsContext';
 import { QuickDemandModal } from '@/components/QuickDemandModal';
 import { DemandStatusBadge } from '@/components/StatusBadge';
 import { contactsApi, schoolsApi } from '@/lib/api';
 import {
+  SCHOOL_SEGMENTS,
+  SCHOOL_SEGMENT_COLORS,
+  SCHOOL_SEGMENT_LABELS,
   buildWhatsAppUrl,
   formatBrPhone,
   formatDate,
@@ -27,6 +31,7 @@ import {
   type Contact,
   type ContactRole,
   type School,
+  type SchoolSegment,
 } from '@/lib/types';
 
 export default function SchoolDetailPage() {
@@ -46,8 +51,18 @@ export default function SchoolDetailPage() {
   const [schoolInep, setSchoolInep] = useState('');
   const [schoolPhone, setSchoolPhone] = useState('');
   const [schoolNotes, setSchoolNotes] = useState('');
+  const [schoolSegments, setSchoolSegments] = useState<SchoolSegment[]>([]);
   const [savingSchool, setSavingSchool] = useState(false);
   const [schoolError, setSchoolError] = useState('');
+
+  // Confirmação de exclusão (escola ou contato)
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: 'school' }
+    | { kind: 'contact'; id: string; name: string }
+    | null
+  >(null);
+  const [deletingTarget, setDeletingTarget] = useState(false);
+  const [deleteTargetError, setDeleteTargetError] = useState('');
 
   // Contact form (create or edit)
   const [editingContactId, setEditingContactId] = useState<string | null>(null);
@@ -79,8 +94,15 @@ export default function SchoolDetailPage() {
     setSchoolInep(school.inepCode ? formatInep(school.inepCode) : '');
     setSchoolPhone(school.phone ? formatBrPhone(school.phone) : '');
     setSchoolNotes(school.notes || '');
+    setSchoolSegments(school.segments ?? []);
     setSchoolError('');
     setEditSchoolOpen(true);
+  };
+
+  const toggleSchoolSegment = (seg: SchoolSegment) => {
+    setSchoolSegments((prev) =>
+      prev.includes(seg) ? prev.filter((item) => item !== seg) : [...prev, seg],
+    );
   };
 
   const handleSaveSchool = async (e: React.FormEvent) => {
@@ -93,6 +115,7 @@ export default function SchoolDetailPage() {
         inepCode: schoolInep ? formatInep(schoolInep) : null,
         phone: schoolPhone ? formatBrPhone(schoolPhone) : null,
         notes: schoolNotes.trim() || null,
+        segments: schoolSegments,
       });
       setEditSchoolOpen(false);
       await loadSchool();
@@ -166,18 +189,38 @@ export default function SchoolDetailPage() {
     }
   };
 
-  const handleDeleteContact = async (id: string) => {
-    if (!window.confirm('Remover este contato?')) return;
-    await contactsApi.remove(id);
-    if (editingContactId === id) resetContactForm();
-    await loadSchool();
+  const handleDeleteContact = (id: string) => {
+    const contact = school?.contacts?.find((c) => c.id === id);
+    setDeleteTargetError('');
+    setDeleteTarget({ kind: 'contact', id, name: contact?.name || 'este contato' });
   };
 
-  const handleDeleteSchool = async () => {
-    if (!window.confirm('Deseja excluir esta escola? As demandas existentes serão mantidas.'))
-      return;
-    await schoolsApi.remove(schoolId);
-    router.replace('/escolas');
+  const handleDeleteSchool = () => {
+    setDeleteTargetError('');
+    setDeleteTarget({ kind: 'school' });
+  };
+
+  const confirmDeleteTarget = async () => {
+    if (!deleteTarget) return;
+    setDeletingTarget(true);
+    setDeleteTargetError('');
+    try {
+      if (deleteTarget.kind === 'school') {
+        await schoolsApi.remove(schoolId);
+        router.replace('/escolas');
+        return;
+      }
+      await contactsApi.remove(deleteTarget.id);
+      if (editingContactId === deleteTarget.id) resetContactForm();
+      setDeleteTarget(null);
+      await loadSchool();
+    } catch (err) {
+      setDeleteTargetError(
+        err instanceof Error ? err.message : 'Não foi possível concluir a exclusão.',
+      );
+    } finally {
+      setDeletingTarget(false);
+    }
   };
 
   if (loading) return <p className="text-sm text-slate-500">Carregando ficha da escola...</p>;
@@ -195,6 +238,20 @@ export default function SchoolDetailPage() {
             Voltar para Escolas
           </Link>
           <h1 className="mt-1 text-2xl font-bold text-slate-900">{school.name}</h1>
+          {(school.segments ?? []).length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {(school.segments ?? []).map((seg) => (
+                <span
+                  key={seg}
+                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    SCHOOL_SEGMENT_COLORS[seg] || 'border-slate-200 bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {SCHOOL_SEGMENT_LABELS[seg] || seg}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-600">
             {school.inepCode && (
               <span className="rounded bg-slate-200 px-2 py-0.5 font-mono font-semibold">
@@ -605,6 +662,36 @@ export default function SchoolDetailPage() {
               </div>
 
               <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase text-slate-600">
+                  Segmentos atendidos{' '}
+                  <span className="font-normal normal-case text-slate-400">(opcional)</span>
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {SCHOOL_SEGMENTS.map((seg) => {
+                    const checked = schoolSegments.includes(seg.value);
+                    return (
+                      <label
+                        key={seg.value}
+                        className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                          checked
+                            ? 'border-brand-400 bg-brand-50 text-brand-900'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSchoolSegment(seg.value)}
+                          className="h-4 w-4 rounded border-slate-300 text-brand-600"
+                        />
+                        {seg.label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
                 <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
                   Observações{' '}
                   <span className="font-normal normal-case text-slate-400">(opcional)</span>
@@ -643,6 +730,20 @@ export default function SchoolDetailPage() {
         onClose={() => setDemandModalOpen(false)}
         onCreated={loadSchool}
         defaultSchoolId={school.id}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.kind === 'school' ? 'Excluir esta escola?' : 'Remover este contato?'}
+        description={
+          deleteTarget?.kind === 'school'
+            ? `A escola "${school.name}" será removida. Demandas já registradas continuarão preservadas.`
+            : `O contato "${deleteTarget?.kind === 'contact' ? deleteTarget.name : ''}" será removido desta escola.`
+        }
+        loading={deletingTarget}
+        error={deleteTargetError}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteTarget}
       />
     </div>
   );

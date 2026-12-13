@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { BookOpen, ExternalLink, Pin, Plus, Search, X } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
@@ -28,7 +28,9 @@ export default function ConhecimentoPage() {
   const [yearFilter, setYearFilter] = useState('');
   const debouncedSearch = useDebouncedValue(search, 300);
   const debouncedYear = useDebouncedValue(yearFilter, 300);
+  const effectiveYearQuery = yearFilter.trim() === '' ? '' : debouncedYear.trim();
   const [modalOpen, setModalOpen] = useState(false);
+  const requestIdRef = useRef(0);
 
   // Create form
   const [title, setTitle] = useState('');
@@ -42,27 +44,31 @@ export default function ConhecimentoPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const loadArticles = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setFetching(true);
     try {
       const data = await knowledgeApi.list({
         category: categoryFilter || undefined,
-        effectiveYear: debouncedYear || undefined,
+        effectiveYear: effectiveYearQuery || undefined,
         search: debouncedSearch || undefined,
         page,
         limit: KNOWLEDGE_PAGE_LIMIT,
       });
+      if (reqId !== requestIdRef.current) return;
       setArticles(data.items);
       setTotal(data.total);
       setTotalPages(data.totalPages);
     } finally {
-      setLoading(false);
-      setFetching(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetching(false);
+      }
     }
-  }, [categoryFilter, debouncedYear, debouncedSearch, page]);
+  }, [categoryFilter, effectiveYearQuery, debouncedSearch, page]);
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, debouncedYear]);
+  }, [debouncedSearch, effectiveYearQuery]);
 
   useEffect(() => {
     loadArticles();
@@ -149,13 +155,33 @@ export default function ConhecimentoPage() {
           ))}
         </select>
 
-        <input
-          type="number"
-          placeholder="Ano letivo (ex: 2026)"
-          value={yearFilter}
-          onChange={(e) => setYearFilter(e.target.value)}
-          className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-        />
+        <div className="relative">
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={4}
+            placeholder="Ano letivo (ex: 2026)"
+            value={yearFilter}
+            onChange={(e) => {
+              setYearFilter(e.target.value.replace(/\D/g, '').slice(0, 4));
+              setPage(1);
+            }}
+            className="w-full rounded-lg border border-slate-300 py-2 pl-3 pr-8 text-sm"
+          />
+          {yearFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setYearFilter('');
+                setPage(1);
+              }}
+              aria-label="Limpar filtro de ano"
+              className="absolute right-2 top-2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       {loading ? (

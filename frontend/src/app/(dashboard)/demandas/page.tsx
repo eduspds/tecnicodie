@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Archive, CheckCircle2, Columns3, List, Plus, RotateCcw, Search } from 'lucide-react';
@@ -55,6 +55,7 @@ function DemandasContent() {
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const requestIdRef = useRef(0);
 
   const [resolveTarget, setResolveTarget] = useState<Demand | null>(null);
   const [resolving, setResolving] = useState(false);
@@ -79,6 +80,7 @@ function DemandasContent() {
   }, []);
 
   const loadData = useCallback(async () => {
+    const reqId = ++requestIdRef.current;
     setFetching(true);
     try {
       const res = await demandsApi.list({
@@ -92,6 +94,7 @@ function DemandasContent() {
         limit: effectiveLimit,
       });
 
+      if (reqId !== requestIdRef.current) return;
       setDemands(res.items);
       setTotal(res.total);
       setTotalPages(res.totalPages);
@@ -99,8 +102,10 @@ function DemandasContent() {
         setTabCounts(res.tabCounts);
       }
     } finally {
-      setLoading(false);
-      setFetching(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setFetching(false);
+      }
     }
   }, [
     tab,

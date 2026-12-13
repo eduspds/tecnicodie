@@ -61,6 +61,66 @@ export interface User {
   role: UserRole;
 }
 
+export interface ManagedUser extends User {
+  createdAt: string;
+  _count?: {
+    demands: number;
+    knowledgeArticles: number;
+  };
+}
+
+export type SchoolSegment =
+  | 'EDUCACAO_INFANTIL'
+  | 'ANOS_INICIAIS'
+  | 'ANOS_FINAIS'
+  | 'ZONA_RURAL';
+
+export const SCHOOL_SEGMENTS: {
+  value: SchoolSegment;
+  label: string;
+  shortLabel: string;
+  badgeClass: string;
+}[] = [
+  {
+    value: 'EDUCACAO_INFANTIL',
+    label: 'Educação Infantil',
+    shortLabel: 'Ed. Infantil',
+    badgeClass: 'bg-pink-100 text-pink-800 border-pink-200',
+  },
+  {
+    value: 'ANOS_INICIAIS',
+    label: 'Anos Iniciais (1º ao 5º)',
+    shortLabel: 'Anos Iniciais',
+    badgeClass: 'bg-sky-100 text-sky-800 border-sky-200',
+  },
+  {
+    value: 'ANOS_FINAIS',
+    label: 'Anos Finais (6º ao 9º)',
+    shortLabel: 'Anos Finais',
+    badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+  },
+  {
+    value: 'ZONA_RURAL',
+    label: 'Zona Rural',
+    shortLabel: 'Zona Rural',
+    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+  },
+];
+
+export const SCHOOL_SEGMENT_LABELS: Record<SchoolSegment, string> = {
+  EDUCACAO_INFANTIL: 'Educação Infantil',
+  ANOS_INICIAIS: 'Anos Iniciais',
+  ANOS_FINAIS: 'Anos Finais',
+  ZONA_RURAL: 'Zona Rural',
+};
+
+export const SCHOOL_SEGMENT_COLORS: Record<SchoolSegment, string> = {
+  EDUCACAO_INFANTIL: 'bg-pink-100 text-pink-800 border-pink-200',
+  ANOS_INICIAIS: 'bg-sky-100 text-sky-800 border-sky-200',
+  ANOS_FINAIS: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+  ZONA_RURAL: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+};
+
 export interface School {
   id: string;
   name: string;
@@ -71,6 +131,7 @@ export interface School {
   email?: string | null;
   shifts?: string | null;
   notes?: string | null;
+  segments?: SchoolSegment[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -154,6 +215,7 @@ export interface SchoolOption {
   id: string;
   name: string;
   inepCode?: string | null;
+  segments?: SchoolSegment[];
 }
 
 export interface PaginatedResponse<T> {
@@ -162,6 +224,10 @@ export interface PaginatedResponse<T> {
   page: number;
   limit: number;
   totalPages: number;
+}
+
+export interface SchoolsPaginatedResponse extends PaginatedResponse<School> {
+  unassignedCount?: number;
 }
 
 export interface DemandsPaginatedResponse extends PaginatedResponse<Demand> {

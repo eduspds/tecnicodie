@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { CurrentUser, RequestUser } from './current-user.decorator';
-import { LoginDto, RegisterDto } from './dto/auth.dto';
+import { CreateUserDto, LoginDto } from './dto/auth.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 @ApiTags('Autenticação')
@@ -17,9 +17,35 @@ export class AuthController {
   }
 
   @Post('register')
-  @ApiOperation({ summary: 'Cadastrar novo usuário técnico' })
-  register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto);
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Cadastrar novo usuário (somente administrador)' })
+  register(@CurrentUser() user: RequestUser, @Body() dto: CreateUserDto) {
+    return this.authService.createUserByAdmin(user.userId, dto);
+  }
+
+  @Get('users')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Listar contas cadastradas (somente administrador)' })
+  listUsers(@CurrentUser() user: RequestUser) {
+    return this.authService.listUsers(user.userId);
+  }
+
+  @Post('users')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Criar nova conta de técnico (somente administrador)' })
+  createUser(@CurrentUser() user: RequestUser, @Body() dto: CreateUserDto) {
+    return this.authService.createUserByAdmin(user.userId, dto);
+  }
+
+  @Delete('users/:id')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Excluir conta de usuário (somente administrador)' })
+  deleteUser(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.authService.deleteUser(user.userId, id);
   }
 
   @Get('me')

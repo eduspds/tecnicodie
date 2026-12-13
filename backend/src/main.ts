@@ -26,7 +26,7 @@ async function bootstrap() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('DIE Hub API')
-    .setDescription('API de apoio ao técnico dos Anos Iniciais — DIE / SEDUC Feira de Santana')
+    .setDescription('API de apoio ao técnico — DIE / SEDUC Feira de Santana')
     .setVersion('1.0')
     .addBearerAuth()
     .build();

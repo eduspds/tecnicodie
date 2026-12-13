@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { OptionsProvider } from '@/components/OptionsContext';
 import { QuickDemandModal } from '@/components/QuickDemandModal';
-import { clearAuthSession, getStoredUser, getToken } from '@/lib/api';
+import { authApi, clearAuthSession, getStoredUser, getToken, updateStoredUser } from '@/lib/api';
 import type { User } from '@/lib/types';
 
 const NAV_ITEMS = [
@@ -46,6 +46,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
     setUser(getStoredUser());
     setReady(true);
+
+    authApi
+      .me()
+      .then((me) => {
+        setUser(me);
+        updateStoredUser(me);
+      })
+      .catch(() => {});
   }, [router]);
 
   const handleLogout = () => {
@@ -72,7 +80,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
             <div className="min-w-0">
               <p className="truncate text-base font-bold leading-tight">DIE Hub</p>
-              <p className="truncate text-[11px] text-slate-400">Anos Iniciais • SEDUC</p>
+              <p className="truncate text-[11px] text-slate-400">DIE • SEDUC Feira de Santana</p>
             </div>
           </div>
 
