@@ -35,7 +35,7 @@ async function bootstrap() {
   SwaggerModule.setup('docs', app, document);
 
   const port = Number(process.env.PORT) || 3001;
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
   console.log(`DIE Hub API rodando em http://localhost:${port} (Swagger: /docs)`);
 }
 
