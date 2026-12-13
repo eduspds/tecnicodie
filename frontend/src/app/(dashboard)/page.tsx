@@ -5,10 +5,12 @@ import Link from 'next/link';
 import {
   ArrowRight,
   Bookmark,
+  Calendar,
   CheckCircle2,
   ClipboardList,
   Mail,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
 import {
@@ -19,6 +21,7 @@ import {
 import { dashboardApi } from '@/lib/api';
 import {
   formatDate,
+  getLocalTodayDateString,
   type DashboardSummary,
 } from '@/lib/types';
 
@@ -27,18 +30,50 @@ export default function DashboardPage() {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
 
   const loadSummary = useCallback(async () => {
     try {
       setError('');
-      const data = await dashboardApi.getSummary();
+      const data = await dashboardApi.getSummary({
+        from: fromDate || undefined,
+        to: toDate || undefined,
+      });
       setSummary(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar indicadores.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fromDate, toDate]);
+
+  const applyPreset = (preset: 'ALL' | 'TODAY' | '7D' | '30D' | 'MONTH') => {
+    const todayStr = getLocalTodayDateString();
+    if (preset === 'ALL') {
+      setFromDate('');
+      setToDate('');
+      return;
+    }
+    if (preset === 'TODAY') {
+      setFromDate(todayStr);
+      setToDate(todayStr);
+      return;
+    }
+    if (preset === 'MONTH') {
+      setFromDate(`${todayStr.slice(0, 7)}-01`);
+      setToDate(todayStr);
+      return;
+    }
+    const days = preset === '7D' ? 6 : 29;
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    setFromDate(`${y}-${m}-${day}`);
+    setToDate(todayStr);
+  };
 
   useEffect(() => {
     loadSummary();
@@ -75,6 +110,86 @@ export default function DashboardPage() {
           {summary.schoolsCount} escolas cadastradas
           <ArrowRight className="h-4 w-4" />
         </Link>
+      </div>
+
+      {/* Filtro de Período */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <Calendar className="h-3.5 w-3.5 text-brand-600" />
+            Período:
+          </span>
+          <button
+            type="button"
+            onClick={() => applyPreset('ALL')}
+            className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+              !fromDate && !toDate
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            Todo o período
+          </button>
+          <button
+            type="button"
+            onClick={() => applyPreset('TODAY')}
+            className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+          >
+            Hoje
+          </button>
+          <button
+            type="button"
+            onClick={() => applyPreset('7D')}
+            className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+          >
+            Últimos 7 dias
+          </button>
+          <button
+            type="button"
+            onClick={() => applyPreset('30D')}
+            className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+          >
+            Últimos 30 dias
+          </button>
+          <button
+            type="button"
+            onClick={() => applyPreset('MONTH')}
+            className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+          >
+            Este mês
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+            De
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+            Até
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+            />
+          </label>
+          {(fromDate || toDate) && (
+            <button
+              type="button"
+              onClick={() => applyPreset('ALL')}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+            >
+              <X className="h-3.5 w-3.5" />
+              Limpar
+            </button>
+          )}
+        </div>
       </div>
 
       {/* KPIs */}

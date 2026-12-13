@@ -304,8 +304,14 @@ export default function SacsPage() {
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <select
                       value={normalizedStatus}
+                      disabled={d.status === 'RESOLVED'}
                       onChange={(e) => handleSacStatusChange(d, e.target.value as SacStatus)}
-                      className="rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-xs font-semibold text-purple-900"
+                      title={
+                        d.status === 'RESOLVED'
+                          ? 'Demanda arquivada — reabra a demanda para alterar'
+                          : undefined
+                      }
+                      className="rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1.5 text-xs font-semibold text-purple-900 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <option value="PENDING">SAC: {SAC_STATUS_LABELS.PENDING}</option>
                       <option value="RESOLVED">SAC: {SAC_STATUS_LABELS.RESOLVED}</option>
@@ -318,7 +324,7 @@ export default function SacsPage() {
                       Abrir demanda
                     </Link>
 
-                    {normalizedStatus !== 'RESOLVED' && (
+                    {normalizedStatus !== 'RESOLVED' && d.status !== 'RESOLVED' && (
                       <button
                         type="button"
                         onClick={() => setResolveSacTarget(d)}

@@ -32,11 +32,16 @@ export class ContactsService {
   }
 
   create(dto: CreateContactDto) {
+    const additionalWhatsapps = (dto.additionalWhatsapps ?? [])
+      .map((w) => w.trim())
+      .filter(Boolean);
+
     return this.prisma.contact.create({
       data: {
         name: dto.name.trim(),
         role: dto.role,
         whatsapp: dto.whatsapp?.trim() || null,
+        additionalWhatsapps,
         email: dto.email?.trim() || null,
         notes: dto.notes?.trim() || null,
         schoolId: dto.schoolId || null,
@@ -49,12 +54,19 @@ export class ContactsService {
 
   async update(id: string, dto: UpdateContactDto) {
     await this.ensureExists(id);
+
+    const additionalWhatsapps =
+      dto.additionalWhatsapps !== undefined
+        ? dto.additionalWhatsapps.map((w) => w.trim()).filter(Boolean)
+        : undefined;
+
     return this.prisma.contact.update({
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
         ...(dto.role !== undefined ? { role: dto.role } : {}),
         ...(dto.whatsapp !== undefined ? { whatsapp: dto.whatsapp?.trim() || null } : {}),
+        ...(additionalWhatsapps !== undefined ? { additionalWhatsapps } : {}),
         ...(dto.email !== undefined ? { email: dto.email?.trim() || null } : {}),
         ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
         ...(dto.schoolId !== undefined ? { schoolId: dto.schoolId || null } : {}),

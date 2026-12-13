@@ -1,12 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import { SacStatus } from '@prisma/client';
+import { Prisma, SacStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+
+export interface DashboardRange {
+  from?: string;
+  to?: string;
+}
 
 @Injectable()
 export class DashboardService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getSummary(userId: string) {
+  async getSummary(userId: string, range?: DashboardRange) {
+    const contactedAtFilter = this.buildContactedAtFilter(range);
+    const demandScope: Prisma.DemandWhereInput = {
+      userId,
+      ...(contactedAtFilter ? { contactedAt: contactedAtFilter } : {}),
+    };
+
     const [
       statusGroups,
       pendingSacCount,
@@ -18,12 +29,12 @@ export class DashboardService {
     ] = await Promise.all([
       this.prisma.demand.groupBy({
         by: ['status'],
-        where: { userId },
+        where: demandScope,
         _count: { _all: true },
       }),
       this.prisma.demand.count({
         where: {
-          userId,
+          ...demandScope,
           hasSac: true,
           sacStatus: { in: [SacStatus.PENDING, SacStatus.IN_ANALYSIS] },
         },
@@ -31,7 +42,7 @@ export class DashboardService {
       this.prisma.school.count({ where: { isActive: true } }),
       this.prisma.demand.findMany({
         where: {
-          userId,
+          ...demandScope,
           status: { not: 'RESOLVED' },
         },
         include: {
@@ -41,14 +52,14 @@ export class DashboardService {
         take: 8,
       }),
       this.prisma.demand.findMany({
-        where: { userId, status: 'WAITING_BOSS' },
+        where: { ...demandScope, status: 'WAITING_BOSS' },
         include: { school: { select: { id: true, name: true } } },
         orderBy: [{ updatedAt: 'desc' }],
         take: 6,
       }),
       this.prisma.demand.findMany({
         where: {
-          userId,
+          ...demandScope,
           hasSac: true,
           sacStatus: { in: [SacStatus.PENDING, SacStatus.IN_ANALYSIS] },
         },
@@ -90,5 +101,20 @@ export class DashboardService {
       pendingSac,
       pinnedArticles,
     };
+  }
+
+  private buildContactedAtFilter(range?: DashboardRange): Prisma.DateTimeFilter | undefined {
+    const fromStr = range?.from?.trim();
+    const toStr = range?.to?.trim();
+    const filter: Prisma.DateTimeFilter = {};
+
+    if (fromStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr)) {
+      filter.gte = new Date(`${fromStr}T00:00:00-03:00`);
+    }
+    if (toStr && /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
+      filter.lte = new Date(`${toStr}T23:59:59.999-03:00`);
+    }
+
+    return Object.keys(filter).length > 0 ? filter : undefined;
   }
 }

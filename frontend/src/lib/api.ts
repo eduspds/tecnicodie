@@ -118,7 +118,8 @@ export const authApi = {
 };
 
 export const dashboardApi = {
-  getSummary: () => apiFetch<DashboardSummary>('/dashboard/summary'),
+  getSummary: (filters?: { from?: string; to?: string }) =>
+    apiFetch<DashboardSummary>(`/dashboard/summary${toQueryString(filters ?? {})}`),
 };
 
 export const schoolsApi = {
@@ -138,6 +139,7 @@ export const contactsApi = {
     name: string;
     role: ContactRole;
     whatsapp?: string;
+    additionalWhatsapps?: string[];
     email?: string;
     notes?: string;
     schoolId?: string;

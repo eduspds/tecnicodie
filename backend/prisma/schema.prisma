@@ -86,11 +86,12 @@ model School {
 }
 
 model Contact {
-  id        String   @id @default(cuid())
-  name      String
-  role      String   @default("TEACHER")
-  whatsapp  String?
-  email     String?
+  id                  String   @id @default(cuid())
+  name                String
+  role                String   @default("TEACHER")
+  whatsapp            String?
+  additionalWhatsapps String[] @default([])
+  email               String?
   notes     String?
   schoolId  String?
   school    School?  @relation(fields: [schoolId], references: [id], onDelete: SetNull)

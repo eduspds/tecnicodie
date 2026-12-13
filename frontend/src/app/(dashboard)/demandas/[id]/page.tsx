@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, CheckCircle2, Mail, MessageSquare, Save, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Lock, Mail, MessageSquare, RotateCcw, Save, Send, Trash2 } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
 import { ResolveDemandModal } from '@/components/ResolveDemandModal';
 import {
@@ -194,6 +194,21 @@ export default function DemandDetailPage() {
     }
   };
 
+  const handleReopen = async () => {
+    setSaving(true);
+    setErrorMsg('');
+    setMessage('');
+    try {
+      const firstActive =
+        statusOptions.find((opt) => opt.value !== 'RESOLVED')?.value || 'OPEN';
+      await demandsApi.update(demandId, { status: firstActive });
+      await loadDemand();
+      setMessage('Demanda reaberta com sucesso. Edição liberada.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleAddEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!entryContent.trim()) return;
@@ -224,8 +239,10 @@ export default function DemandDetailPage() {
     return <p className="text-sm text-rose-600">Demanda não encontrada.</p>;
   }
 
+  const isResolved = demand.status === 'RESOLVED';
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-6xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <Link
@@ -246,7 +263,7 @@ export default function DemandDetailPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          {demand.status !== 'RESOLVED' && (
+          {!isResolved ? (
             <button
               type="button"
               onClick={() => setResolveModalOpen(true)}
@@ -254,6 +271,16 @@ export default function DemandDetailPage() {
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               Finalizar e Arquivar
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleReopen}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {saving ? 'Reabrindo...' : 'Reabrir demanda'}
             </button>
           )}
           <button
@@ -266,6 +293,19 @@ export default function DemandDetailPage() {
           </button>
         </div>
       </div>
+
+      {isResolved && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex items-center gap-2">
+            <Lock className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              Esta demanda está <strong>finalizada e arquivada (somente leitura)</strong>. Para
+              alterar algum campo ou adicionar registros no histórico, clique em{' '}
+              <strong>Reabrir demanda</strong>.
+            </span>
+          </div>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
@@ -285,10 +325,11 @@ export default function DemandDetailPage() {
           onSubmit={handleSave}
           className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2"
         >
-          <p className="text-xs text-slate-500">
-            Campos marcados com <span className="font-bold text-rose-600">*</span> são
-            obrigatórios.
-          </p>
+          <fieldset disabled={isResolved} className="space-y-5 disabled:opacity-80">
+            <p className="text-xs text-slate-500">
+              Campos marcados com <span className="font-bold text-rose-600">*</span> são
+              obrigatórios.
+            </p>
 
           <div>
             <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
@@ -574,17 +615,20 @@ export default function DemandDetailPage() {
               </div>
             )}
           </div>
+          </fieldset>
 
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60"
-            >
-              <Save className="h-4 w-4" />
-              {saving ? 'Salvando...' : 'Salvar Alterações'}
-            </button>
-          </div>
+          {!isResolved && (
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-brand-700 disabled:opacity-60"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? 'Salvando...' : 'Salvar Alterações'}
+              </button>
+            </div>
+          )}
         </form>
 
         {/* Timeline de Registros */}
@@ -594,39 +638,46 @@ export default function DemandDetailPage() {
             <h2 className="text-base font-bold text-slate-900">Histórico & Mensagens</h2>
           </div>
           <p className="text-xs text-slate-500">
-            Cole aqui mensagens do WhatsApp, pareceres da chefia ou atualizações do SAC.
+            Todas as alterações da demanda, mensagens do WhatsApp, pareceres e atualizações do SAC
+            ficam registradas abaixo.
           </p>
 
-          <form onSubmit={handleAddEntry} className="space-y-3 rounded-xl bg-slate-50 p-3">
-            <select
-              value={entryType}
-              onChange={(e) => setEntryType(e.target.value as DemandEntryType)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
-            >
-              <option value="WHATSAPP_LOG">Mensagem do WhatsApp</option>
-              <option value="BOSS_VALIDATION">Validação da Chefia</option>
-              <option value="SAC_UPDATE">Atualização de SAC</option>
-              <option value="NOTE">Anotação interna</option>
-            </select>
+          {isResolved ? (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+              Demanda finalizada — reabra a demanda para adicionar novos registros ao histórico.
+            </div>
+          ) : (
+            <form onSubmit={handleAddEntry} className="space-y-3 rounded-xl bg-slate-50 p-3">
+              <select
+                value={entryType}
+                onChange={(e) => setEntryType(e.target.value as DemandEntryType)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+              >
+                <option value="WHATSAPP_LOG">Mensagem do WhatsApp</option>
+                <option value="BOSS_VALIDATION">Validação da Chefia</option>
+                <option value="SAC_UPDATE">Atualização de SAC</option>
+                <option value="NOTE">Anotação interna</option>
+              </select>
 
-            <textarea
-              rows={3}
-              required
-              placeholder="Cole a mensagem ou escreva uma atualização..."
-              value={entryContent}
-              onChange={(e) => setEntryContent(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            />
+              <textarea
+                rows={3}
+                required
+                placeholder="Cole a mensagem ou escreva uma atualização..."
+                value={entryContent}
+                onChange={(e) => setEntryContent(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
 
-            <button
-              type="submit"
-              disabled={addingEntry}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-            >
-              <Send className="h-3.5 w-3.5" />
-              {addingEntry ? 'Adicionando...' : 'Registrar no Histórico'}
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={addingEntry}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {addingEntry ? 'Adicionando...' : 'Registrar no Histórico'}
+              </button>
+            </form>
+          )}
 
           <div className="space-y-3">
             {(demand.entries || []).length === 0 ? (

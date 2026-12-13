@@ -8,10 +8,12 @@ import {
   Mail,
   MapPin,
   MessageCircle,
+  Pencil,
   Phone,
   Plus,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { useOptions } from '@/components/OptionsContext';
 import { QuickDemandModal } from '@/components/QuickDemandModal';
@@ -19,7 +21,10 @@ import { DemandStatusBadge } from '@/components/StatusBadge';
 import { contactsApi, schoolsApi } from '@/lib/api';
 import {
   buildWhatsAppUrl,
+  formatBrPhone,
   formatDate,
+  formatInep,
+  type Contact,
   type ContactRole,
   type School,
 } from '@/lib/types';
@@ -35,13 +40,25 @@ export default function SchoolDetailPage() {
   const [loading, setLoading] = useState(true);
   const [demandModalOpen, setDemandModalOpen] = useState(false);
 
-  // New contact form
+  // Edit school modal
+  const [editSchoolOpen, setEditSchoolOpen] = useState(false);
+  const [schoolName, setSchoolName] = useState('');
+  const [schoolInep, setSchoolInep] = useState('');
+  const [schoolPhone, setSchoolPhone] = useState('');
+  const [schoolNotes, setSchoolNotes] = useState('');
+  const [savingSchool, setSavingSchool] = useState(false);
+  const [schoolError, setSchoolError] = useState('');
+
+  // Contact form (create or edit)
+  const [editingContactId, setEditingContactId] = useState<string | null>(null);
   const [contactName, setContactName] = useState('');
   const [contactRole, setContactRole] = useState<ContactRole>('DIRECTOR');
   const [contactWhatsapp, setContactWhatsapp] = useState('');
+  const [additionalWhatsapps, setAdditionalWhatsapps] = useState<string[]>([]);
   const [contactEmail, setContactEmail] = useState('');
   const [contactNotes, setContactNotes] = useState('');
   const [savingContact, setSavingContact] = useState(false);
+  const [contactError, setContactError] = useState('');
 
   const loadSchool = useCallback(async () => {
     try {
@@ -56,23 +73,94 @@ export default function SchoolDetailPage() {
     loadSchool();
   }, [loadSchool]);
 
-  const handleAddContact = async (e: React.FormEvent) => {
+  const openEditSchool = () => {
+    if (!school) return;
+    setSchoolName(school.name);
+    setSchoolInep(school.inepCode ? formatInep(school.inepCode) : '');
+    setSchoolPhone(school.phone ? formatBrPhone(school.phone) : '');
+    setSchoolNotes(school.notes || '');
+    setSchoolError('');
+    setEditSchoolOpen(true);
+  };
+
+  const handleSaveSchool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSchool(true);
+    setSchoolError('');
+    try {
+      await schoolsApi.update(schoolId, {
+        name: schoolName.trim(),
+        inepCode: schoolInep ? formatInep(schoolInep) : null,
+        phone: schoolPhone ? formatBrPhone(schoolPhone) : null,
+        notes: schoolNotes.trim() || null,
+      });
+      setEditSchoolOpen(false);
+      await loadSchool();
+    } catch (err) {
+      setSchoolError(err instanceof Error ? err.message : 'Erro ao atualizar a escola.');
+    } finally {
+      setSavingSchool(false);
+    }
+  };
+
+  const resetContactForm = () => {
+    setEditingContactId(null);
+    setContactName('');
+    setContactRole('DIRECTOR');
+    setContactWhatsapp('');
+    setAdditionalWhatsapps([]);
+    setContactEmail('');
+    setContactNotes('');
+    setContactError('');
+  };
+
+  const startEditContact = (contact: Contact) => {
+    setEditingContactId(contact.id);
+    setContactName(contact.name);
+    setContactRole(contact.role);
+    setContactWhatsapp(contact.whatsapp ? formatBrPhone(contact.whatsapp) : '');
+    setAdditionalWhatsapps(
+      (contact.additionalWhatsapps || []).map((w) => formatBrPhone(w)).filter(Boolean),
+    );
+    setContactEmail(contact.email || '');
+    setContactNotes(contact.notes || '');
+    setContactError('');
+  };
+
+  const handleSaveContact = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingContact(true);
+    setContactError('');
     try {
-      await contactsApi.create({
-        name: contactName,
-        role: contactRole,
-        whatsapp: contactWhatsapp || undefined,
-        email: contactEmail || undefined,
-        notes: contactNotes || undefined,
-        schoolId,
-      });
-      setContactName('');
-      setContactWhatsapp('');
-      setContactEmail('');
-      setContactNotes('');
+      const cleanedExtras = additionalWhatsapps
+        .map((w) => formatBrPhone(w).trim())
+        .filter(Boolean);
+
+      if (editingContactId) {
+        await contactsApi.update(editingContactId, {
+          name: contactName.trim(),
+          role: contactRole,
+          whatsapp: contactWhatsapp ? formatBrPhone(contactWhatsapp) : null,
+          additionalWhatsapps: cleanedExtras,
+          email: contactEmail.trim() || null,
+          notes: contactNotes.trim() || null,
+        });
+      } else {
+        await contactsApi.create({
+          name: contactName.trim(),
+          role: contactRole,
+          whatsapp: contactWhatsapp ? formatBrPhone(contactWhatsapp) : undefined,
+          additionalWhatsapps: cleanedExtras,
+          email: contactEmail.trim() || undefined,
+          notes: contactNotes.trim() || undefined,
+          schoolId,
+        });
+      }
+
+      resetContactForm();
       await loadSchool();
+    } catch (err) {
+      setContactError(err instanceof Error ? err.message : 'Erro ao salvar funcionário.');
     } finally {
       setSavingContact(false);
     }
@@ -81,6 +169,7 @@ export default function SchoolDetailPage() {
   const handleDeleteContact = async (id: string) => {
     if (!window.confirm('Remover este contato?')) return;
     await contactsApi.remove(id);
+    if (editingContactId === id) resetContactForm();
     await loadSchool();
   };
 
@@ -95,7 +184,7 @@ export default function SchoolDetailPage() {
   if (!school) return <p className="text-sm text-rose-600">Escola não encontrada.</p>;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto w-full max-w-6xl space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <Link
@@ -135,7 +224,15 @@ export default function SchoolDetailPage() {
           {school.notes && <p className="mt-2 text-sm text-slate-600">{school.notes}</p>}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={openEditSchool}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            Editar escola
+          </button>
           <button
             type="button"
             onClick={() => setDemandModalOpen(true)}
@@ -169,7 +266,10 @@ export default function SchoolDetailPage() {
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {(school.contacts || []).map((contact) => {
-                const waUrl = buildWhatsAppUrl(contact.whatsapp);
+                const allPhones = [contact.whatsapp, ...(contact.additionalWhatsapps || [])].filter(
+                  (p): p is string => Boolean(p && p.trim()),
+                );
+
                 return (
                   <div
                     key={contact.id}
@@ -183,36 +283,63 @@ export default function SchoolDetailPage() {
                           </span>
                           <p className="mt-1 font-bold text-slate-900">{contact.name}</p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteContact(contact.id)}
-                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                          title="Remover contato"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => startEditContact(contact)}
+                            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-brand-600"
+                            title="Editar funcionário"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteContact(contact.id)}
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            title="Remover contato"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      {contact.whatsapp && (
-                        <p className="mt-1.5 text-xs text-slate-600">WhatsApp: {contact.whatsapp}</p>
+
+                      {allPhones.length > 0 && (
+                        <div className="mt-2 space-y-1">
+                          {allPhones.map((num, idx) => (
+                            <p key={`${num}-${idx}`} className="text-xs text-slate-600">
+                              WhatsApp {allPhones.length > 1 ? `${idx + 1}:` : ':'} {num}
+                            </p>
+                          ))}
+                        </div>
                       )}
+
                       {contact.email && (
-                        <p className="text-xs text-slate-600">E-mail: {contact.email}</p>
+                        <p className="mt-1 text-xs text-slate-600">E-mail: {contact.email}</p>
                       )}
                       {contact.notes && (
                         <p className="mt-1.5 text-xs text-slate-500">{contact.notes}</p>
                       )}
                     </div>
 
-                    {waUrl && (
-                      <a
-                        href={waUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        Abrir no WhatsApp
-                      </a>
+                    {allPhones.length > 0 && (
+                      <div className="mt-3 space-y-1.5">
+                        {allPhones.map((num, idx) => {
+                          const waUrl = buildWhatsAppUrl(num);
+                          if (!waUrl) return null;
+                          return (
+                            <a
+                              key={`${waUrl}-${idx}`}
+                              href={waUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              {allPhones.length > 1 ? `WhatsApp ${idx + 1}` : 'Abrir no WhatsApp'}
+                            </a>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
                 );
@@ -221,16 +348,34 @@ export default function SchoolDetailPage() {
           )}
         </section>
 
-        {/* Formulário Adicionar Contato */}
+        {/* Formulário Adicionar / Editar Funcionário */}
         <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="mb-1 flex items-center gap-2 text-base font-bold text-slate-900">
-            <UserPlus className="h-4 w-4 text-brand-600" />
-            Adicionar Funcionário
-          </h2>
+          <div className="mb-1 flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
+              <UserPlus className="h-4 w-4 text-brand-600" />
+              {editingContactId ? 'Editar Funcionário' : 'Adicionar Funcionário'}
+            </h2>
+            {editingContactId && (
+              <button
+                type="button"
+                onClick={resetContactForm}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+              >
+                Cancelar
+              </button>
+            )}
+          </div>
           <p className="mb-3 text-xs text-slate-500">
             Campos com <span className="font-bold text-rose-600">*</span> são obrigatórios.
           </p>
-          <form onSubmit={handleAddContact} className="space-y-3">
+
+          {contactError && (
+            <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {contactError}
+            </div>
+          )}
+
+          <form onSubmit={handleSaveContact} className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">
                 Nome <span className="text-rose-600">*</span>
@@ -264,15 +409,56 @@ export default function SchoolDetailPage() {
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">
-                WhatsApp <span className="font-normal text-slate-400">(opcional)</span>
+                WhatsApp principal <span className="font-normal text-slate-400">(opcional)</span>
               </label>
               <input
-                type="text"
+                type="tel"
+                inputMode="tel"
+                maxLength={15}
                 value={contactWhatsapp}
-                onChange={(e) => setContactWhatsapp(e.target.value)}
+                onChange={(e) => setContactWhatsapp(formatBrPhone(e.target.value))}
                 placeholder="(75) 99999-0000"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
+            </div>
+
+            {/* Números extras de WhatsApp */}
+            <div className="space-y-2">
+              {additionalWhatsapps.map((extra, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    maxLength={15}
+                    value={extra}
+                    onChange={(e) => {
+                      const next = [...additionalWhatsapps];
+                      next[idx] = formatBrPhone(e.target.value);
+                      setAdditionalWhatsapps(next);
+                    }}
+                    placeholder={`WhatsApp ${idx + 2}: (75) 99999-0000`}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAdditionalWhatsapps(additionalWhatsapps.filter((_, i) => i !== idx))
+                    }
+                    title="Remover número"
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setAdditionalWhatsapps([...additionalWhatsapps, ''])}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Adicionar outro WhatsApp
+              </button>
             </div>
 
             <div>
@@ -305,7 +491,11 @@ export default function SchoolDetailPage() {
               disabled={savingContact}
               className="w-full rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
             >
-              {savingContact ? 'Salvando...' : 'Salvar Contato'}
+              {savingContact
+                ? 'Salvando...'
+                : editingContactId
+                  ? 'Salvar Alterações'
+                  : 'Salvar Contato'}
             </button>
           </form>
         </aside>
@@ -340,6 +530,113 @@ export default function SchoolDetailPage() {
           </div>
         )}
       </section>
+
+      {/* Modal Editar Escola */}
+      {editSchoolOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xl rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">Editar Escola</h2>
+              <button
+                type="button"
+                onClick={() => setEditSchoolOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {schoolError && (
+              <div className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {schoolError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveSchool} className="space-y-3.5">
+              <p className="text-xs text-slate-500">
+                Campos marcados com <span className="font-bold text-rose-600">*</span> são
+                obrigatórios.
+              </p>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Nome da escola <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={schoolName}
+                  onChange={(e) => setSchoolName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                    Código INEP{' '}
+                    <span className="font-normal normal-case text-slate-400">(opcional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={schoolInep}
+                    onChange={(e) => setSchoolInep(formatInep(e.target.value))}
+                    placeholder="Somente números (8 dígitos)"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                    Telefone{' '}
+                    <span className="font-normal normal-case text-slate-400">(opcional)</span>
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    maxLength={15}
+                    value={schoolPhone}
+                    onChange={(e) => setSchoolPhone(formatBrPhone(e.target.value))}
+                    placeholder="(75) 3600-0000"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold uppercase text-slate-600">
+                  Observações{' '}
+                  <span className="font-normal normal-case text-slate-400">(opcional)</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={schoolNotes}
+                  onChange={(e) => setSchoolNotes(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditSchoolOpen(false)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSchool}
+                  className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
+                >
+                  {savingSchool ? 'Salvando...' : 'Salvar Alterações'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       <QuickDemandModal
         open={demandModalOpen}

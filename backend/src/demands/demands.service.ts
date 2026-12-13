@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   DemandEntryType,
   DemandPriority,
@@ -15,6 +15,46 @@ const STATUS_LABELS: Record<string, string> = {
   SAC_OPENED: 'SAC aberto',
   WAITING_SCHOOL: 'Aguardando escola',
   RESOLVED: 'Resolvida',
+};
+
+const PRIORITY_LABELS: Record<string, string> = {
+  LOW: 'Baixa',
+  MEDIUM: 'Média',
+  HIGH: 'Alta',
+  URGENT: 'Urgente',
+};
+
+const SAC_STATUS_LABELS: Record<string, string> = {
+  NONE: 'Sem SAC',
+  PENDING: 'Pendente',
+  IN_ANALYSIS: 'Pendente',
+  RESOLVED: 'Finalizado',
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  PASSWORD_RESET: 'Reset de Senha / Acesso',
+  SYSTEM_ERROR: 'Erro no Sistema',
+  CALENDAR: 'Calendário Escolar',
+  WORKLOAD: 'Carga Horária / Disciplinas',
+  ENROLLMENT: 'Matrícula / Turmas',
+  OTHER: 'Outros',
+};
+
+const CHANNEL_LABELS: Record<string, string> = {
+  WHATSAPP: 'WhatsApp',
+  IN_PERSON: 'Presencial',
+  EMAIL: 'E-mail',
+  PHONE: 'Telefone',
+  OTHER: 'Outro',
+};
+
+const REQUESTER_TYPE_LABELS: Record<string, string> = {
+  DIRECTOR: 'Diretor(a)',
+  COORDINATOR: 'Coordenador(a)',
+  TEACHER: 'Professor(a)',
+  ADMIN_ASSISTANT: 'Aux. Administrativo',
+  PARENT_GUARDIAN: 'Mãe / Pai / Responsável',
+  OTHER: 'Outro',
 };
 
 export interface DemandFilters {
@@ -156,6 +196,15 @@ export class DemandsService {
       throw new NotFoundException('Demanda não encontrada.');
     }
 
+    const isReopening =
+      existing.status === 'RESOLVED' && dto.status !== undefined && dto.status !== 'RESOLVED';
+
+    if (existing.status === 'RESOLVED' && !isReopening) {
+      throw new BadRequestException(
+        'Esta demanda está finalizada e arquivada. Reabra a demanda caso precise fazer alterações.',
+      );
+    }
+
     const nextHasSac = dto.hasSac !== undefined ? dto.hasSac : existing.hasSac;
     let nextSacStatus = dto.sacStatus !== undefined ? dto.sacStatus : existing.sacStatus;
     if (nextHasSac && nextSacStatus === SacStatus.NONE) {
@@ -172,17 +221,139 @@ export class DemandsService {
       nextResolvedAt = null;
     }
 
-    let fromLabel = STATUS_LABELS[existing.status] ?? existing.status;
-    let toLabel = dto.status ? (STATUS_LABELS[dto.status] ?? dto.status) : '';
-    if (statusChanged && dto.status && this.prisma.appOption?.findMany) {
-      const customOpts = await this.prisma.appOption.findMany({
-        where: { userId, group: 'DEMAND_STATUS', value: { in: [existing.status, dto.status] } },
-        select: { value: true, label: true },
+    const optionLabels = await this.loadOptionLabelMap(userId);
+    const getOptLabel = (group: string, value: string, fallback: Record<string, string>) =>
+      optionLabels.get(`${group}:${value}`) ?? fallback[value] ?? value;
+
+    const entriesToCreate: { type: DemandEntryType; content: string }[] = [];
+
+    if (statusChanged && dto.status) {
+      const fromLabel = getOptLabel('DEMAND_STATUS', existing.status, STATUS_LABELS);
+      const toLabel = getOptLabel('DEMAND_STATUS', dto.status, STATUS_LABELS);
+      entriesToCreate.push({
+        type: DemandEntryType.STATUS_CHANGE,
+        content: `Status alterado de "${fromLabel}" para "${toLabel}".`,
       });
-      for (const opt of customOpts) {
-        if (opt.value === existing.status) fromLabel = opt.label;
-        if (opt.value === dto.status) toLabel = opt.label;
+    }
+
+    const generalChanges: string[] = [];
+    const sacChanges: string[] = [];
+
+    if (dto.title !== undefined && dto.title.trim() !== existing.title) {
+      generalChanges.push(`Título alterado para "${dto.title.trim()}"`);
+    }
+    if (dto.description !== undefined && dto.description.trim() !== existing.description) {
+      generalChanges.push('Descrição do problema atualizada');
+    }
+    if (
+      dto.proposedResolution !== undefined &&
+      (dto.proposedResolution?.trim() || null) !== (existing.proposedResolution || null)
+    ) {
+      const nextRes = dto.proposedResolution?.trim();
+      generalChanges.push(
+        nextRes ? `Resolução registrada: "${nextRes}"` : 'Resolução aplicada removida',
+      );
+    }
+    if (dto.requesterName !== undefined && dto.requesterName.trim() !== existing.requesterName) {
+      generalChanges.push(
+        `Solicitante: ${existing.requesterName} → ${dto.requesterName.trim()}`,
+      );
+    }
+    if (dto.requesterType !== undefined && dto.requesterType !== existing.requesterType) {
+      generalChanges.push(
+        `Perfil: ${getOptLabel('REQUESTER_TYPE', existing.requesterType, REQUESTER_TYPE_LABELS)} → ${getOptLabel('REQUESTER_TYPE', dto.requesterType, REQUESTER_TYPE_LABELS)}`,
+      );
+    }
+    if (dto.category !== undefined && dto.category !== existing.category) {
+      generalChanges.push(
+        `Categoria: ${getOptLabel('DEMAND_CATEGORY', existing.category, CATEGORY_LABELS)} → ${getOptLabel('DEMAND_CATEGORY', dto.category, CATEGORY_LABELS)}`,
+      );
+    }
+    if (dto.priority !== undefined && dto.priority !== existing.priority) {
+      generalChanges.push(
+        `Prioridade: ${PRIORITY_LABELS[existing.priority] ?? existing.priority} → ${PRIORITY_LABELS[dto.priority] ?? dto.priority}`,
+      );
+    }
+    if (dto.channel !== undefined && dto.channel !== existing.channel) {
+      generalChanges.push(
+        `Canal: ${getOptLabel('DEMAND_CHANNEL', existing.channel, CHANNEL_LABELS)} → ${getOptLabel('DEMAND_CHANNEL', dto.channel, CHANNEL_LABELS)}`,
+      );
+    }
+    if (dto.contactedAt !== undefined) {
+      const oldDate = this.toDateKey(existing.contactedAt);
+      const newDate = this.toDateKey(dto.contactedAt ? new Date(dto.contactedAt) : null);
+      if (newDate && oldDate !== newDate) {
+        generalChanges.push(
+          `Dia do contato: ${this.formatPtDate(oldDate)} → ${this.formatPtDate(newDate)}`,
+        );
       }
+    }
+    if (dto.schoolId !== undefined && (dto.schoolId || null) !== (existing.schoolId || null)) {
+      const schoolNameMap = await this.loadSchoolNames([existing.schoolId, dto.schoolId]);
+      const oldSchool = existing.schoolId
+        ? schoolNameMap.get(existing.schoolId) || 'Escola anterior'
+        : 'Geral / Sem escola';
+      const newSchool = dto.schoolId
+        ? schoolNameMap.get(dto.schoolId) || 'Nova escola'
+        : 'Geral / Sem escola';
+      generalChanges.push(`Escola: ${oldSchool} → ${newSchool}`);
+    }
+
+    // Alterações de SAC
+    if (dto.hasSac !== undefined && dto.hasSac !== existing.hasSac) {
+      sacChanges.push(dto.hasSac ? 'SAC ativado na demanda' : 'SAC removido da demanda');
+    }
+    if (nextHasSac && nextSacStatus !== existing.sacStatus) {
+      sacChanges.push(
+        `Status do SAC: ${SAC_STATUS_LABELS[existing.sacStatus] ?? existing.sacStatus} → ${SAC_STATUS_LABELS[nextSacStatus] ?? nextSacStatus}`,
+      );
+    }
+    if (
+      nextHasSac &&
+      dto.sacEmailSubject !== undefined &&
+      (dto.sacEmailSubject?.trim() || null) !== (existing.sacEmailSubject || null)
+    ) {
+      sacChanges.push(
+        `Assunto do SAC atualizado para "${dto.sacEmailSubject?.trim() || '—'}"`,
+      );
+    }
+    if (nextHasSac && dto.sacEmailSentAt !== undefined) {
+      const oldSent = this.toDateKey(existing.sacEmailSentAt);
+      const newSent = this.toDateKey(dto.sacEmailSentAt ? new Date(dto.sacEmailSentAt) : null);
+      if (oldSent !== newSent) {
+        sacChanges.push(
+          `Data de envio do SAC: ${this.formatPtDate(oldSent)} → ${this.formatPtDate(newSent)}`,
+        );
+      }
+    }
+    if (
+      nextHasSac &&
+      dto.sacNotes !== undefined &&
+      (dto.sacNotes?.trim() || null) !== (existing.sacNotes || null)
+    ) {
+      sacChanges.push('Observações do SAC atualizadas');
+    }
+    if (
+      nextHasSac &&
+      nextSacStatus === SacStatus.RESOLVED &&
+      dto.sacResolutionResponse !== undefined &&
+      (dto.sacResolutionResponse?.trim() || null) !== (existing.sacResolutionResponse || null)
+    ) {
+      const resp = dto.sacResolutionResponse?.trim();
+      if (resp) sacChanges.push(`Resposta do suporte: "${resp}"`);
+    }
+
+    if (generalChanges.length > 0) {
+      entriesToCreate.push({
+        type: DemandEntryType.NOTE,
+        content: `Alterações registradas:\n• ${generalChanges.join('\n• ')}`,
+      });
+    }
+    if (sacChanges.length > 0) {
+      entriesToCreate.push({
+        type: DemandEntryType.SAC_UPDATE,
+        content: `Atualização de SAC:\n• ${sacChanges.join('\n• ')}`,
+      });
     }
 
     return this.prisma.demand.update({
@@ -218,7 +389,7 @@ export class DemandsService {
           ? { sacProtocol: dto.sacProtocol?.trim() || null }
           : {}),
         ...(dto.sacNotes !== undefined ? { sacNotes: dto.sacNotes?.trim() || null } : {}),
-        ...( !nextHasSac || nextSacStatus !== SacStatus.RESOLVED
+        ...(!nextHasSac || nextSacStatus !== SacStatus.RESOLVED
           ? { sacResolvedAt: null, sacResolutionResponse: null }
           : {
               ...(dto.sacResolvedAt !== undefined
@@ -231,13 +402,10 @@ export class DemandsService {
         ...(dto.schoolId !== undefined ? { schoolId: dto.schoolId || null } : {}),
         ...(dto.contactId !== undefined ? { contactId: dto.contactId || null } : {}),
         resolvedAt: nextResolvedAt,
-        ...(statusChanged && dto.status
+        ...(entriesToCreate.length > 0
           ? {
               entries: {
-                create: {
-                  type: DemandEntryType.STATUS_CHANGE,
-                  content: `Status alterado de "${fromLabel}" para "${toLabel}".`,
-                },
+                create: entriesToCreate,
               },
             }
           : {}),
@@ -255,11 +423,17 @@ export class DemandsService {
   async addEntry(userId: string, id: string, dto: CreateDemandEntryDto) {
     const existing = await this.prisma.demand.findFirst({
       where: { id, userId },
-      select: { id: true },
+      select: { id: true, status: true },
     });
 
     if (!existing) {
       throw new NotFoundException('Demanda não encontrada.');
+    }
+
+    if (existing.status === 'RESOLVED') {
+      throw new BadRequestException(
+        'Demanda finalizada não permite novos registros no histórico. Reabra a demanda primeiro.',
+      );
     }
 
     return this.prisma.demandEntry.create({
@@ -284,5 +458,43 @@ export class DemandsService {
 
     await this.prisma.demand.delete({ where: { id } });
     return { deleted: true };
+  }
+
+  private async loadOptionLabelMap(userId: string): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    if (!this.prisma.appOption?.findMany) return map;
+    const opts = await this.prisma.appOption.findMany({
+      where: { userId },
+      select: { group: true, value: true, label: true },
+    });
+    for (const opt of opts) {
+      map.set(`${opt.group}:${opt.value}`, opt.label);
+    }
+    return map;
+  }
+
+  private async loadSchoolNames(ids: (string | null | undefined)[]): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const validIds = Array.from(new Set(ids.filter((id): id is string => Boolean(id))));
+    if (validIds.length === 0 || !this.prisma.school?.findMany) return map;
+    const schools = await this.prisma.school.findMany({
+      where: { id: { in: validIds } },
+      select: { id: true, name: true },
+    });
+    for (const school of schools) {
+      map.set(school.id, school.name);
+    }
+    return map;
+  }
+
+  private toDateKey(date?: Date | null): string | null {
+    if (!date || Number.isNaN(date.getTime())) return null;
+    return date.toISOString().slice(0, 10);
+  }
+
+  private formatPtDate(isoKey: string | null): string {
+    if (!isoKey) return '—';
+    const [y, m, d] = isoKey.split('-');
+    return y && m && d ? `${d}/${m}/${y}` : isoKey;
   }
 }
