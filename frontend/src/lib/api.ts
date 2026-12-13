@@ -127,6 +127,14 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  updateUser: (
+    id: string,
+    data: { name?: string; email?: string; password?: string; role?: UserRole },
+  ) =>
+    apiFetch<ManagedUser>(`/auth/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
   deleteUser: (id: string) =>
     apiFetch<{ deleted: boolean }>(`/auth/users/${id}`, { method: 'DELETE' }),
 };

@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { CurrentUser, RequestUser } from './current-user.decorator';
-import { CreateUserDto, LoginDto } from './dto/auth.dto';
+import { CreateUserDto, LoginDto, UpdateUserDto } from './dto/auth.dto';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
 @ApiTags('Autenticação')
@@ -38,6 +38,18 @@ export class AuthController {
   @ApiOperation({ summary: 'Criar nova conta de técnico (somente administrador)' })
   createUser(@CurrentUser() user: RequestUser, @Body() dto: CreateUserDto) {
     return this.authService.createUserByAdmin(user.userId, dto);
+  }
+
+  @Patch('users/:id')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Atualizar dados, senha ou perfil de usuário (somente administrador)' })
+  updateUser(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateUserDto,
+  ) {
+    return this.authService.updateUserByAdmin(user.userId, id, dto);
   }
 
   @Delete('users/:id')

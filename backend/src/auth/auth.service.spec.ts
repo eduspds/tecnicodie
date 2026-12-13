@@ -18,6 +18,7 @@ describe('AuthService', () => {
       findUnique: jest.Mock;
       findMany: jest.Mock;
       create: jest.Mock;
+      update: jest.Mock;
       delete: jest.Mock;
     };
   };
@@ -29,6 +30,7 @@ describe('AuthService', () => {
         findUnique: jest.fn(),
         findMany: jest.fn(),
         create: jest.fn(),
+        update: jest.fn(),
         delete: jest.fn(),
       },
     };
@@ -147,5 +149,75 @@ describe('AuthService', () => {
 
     await expect(service.deleteUser('admin-1', 'admin-1')).rejects.toThrow(BadRequestException);
     expect(prisma.user.delete).not.toHaveBeenCalled();
+  });
+
+  it('deve permitir ADMIN atualizar perfil e redefinir senha do usuário', async () => {
+    prisma.user.findUnique
+      .mockResolvedValueOnce({ id: 'admin-1', role: UserRole.ADMIN })
+      .mockResolvedValueOnce({ id: 'user-2', email: 'colega@die.local', role: UserRole.TECHNICIAN });
+    prisma.user.update.mockResolvedValue({
+      id: 'user-2',
+      name: 'Colega Atualizado',
+      email: 'colega@die.local',
+      role: UserRole.ADMIN,
+      createdAt: new Date(),
+    });
+
+    const updated = await service.updateUserByAdmin('admin-1', 'user-2', {
+      name: 'Colega Atualizado',
+      role: UserRole.ADMIN,
+      password: 'novasenha123',
+    });
+
+    expect(updated.role).toBe(UserRole.ADMIN);
+    const updateArg = prisma.user.update.mock.calls[0][0];
+    expect(updateArg.data.name).toBe('Colega Atualizado');
+    expect(updateArg.data.role).toBe(UserRole.ADMIN);
+    expect(typeof updateArg.data.passwordHash).toBe('string');
+    expect(updateArg.data.passwordHash).not.toBe('novasenha123');
+  });
+
+  it('deve atualizar usuário sem alterar senha quando password não é informado', async () => {
+    prisma.user.findUnique
+      .mockResolvedValueOnce({ id: 'admin-1', role: UserRole.ADMIN })
+      .mockResolvedValueOnce({ id: 'user-2', email: 'colega@die.local', role: UserRole.ADMIN });
+    prisma.user.update.mockResolvedValue({
+      id: 'user-2',
+      name: 'Colega',
+      email: 'colega@die.local',
+      role: UserRole.TECHNICIAN,
+      createdAt: new Date(),
+    });
+
+    await service.updateUserByAdmin('admin-1', 'user-2', {
+      role: UserRole.TECHNICIAN,
+    });
+
+    const updateArg = prisma.user.update.mock.calls[0][0];
+    expect(updateArg.data.role).toBe(UserRole.TECHNICIAN);
+    expect(updateArg.data.passwordHash).toBeUndefined();
+  });
+
+  it('deve impedir que ADMIN rebaixe seu próprio perfil', async () => {
+    prisma.user.findUnique
+      .mockResolvedValueOnce({ id: 'admin-1', role: UserRole.ADMIN })
+      .mockResolvedValueOnce({ id: 'admin-1', email: 'admin@die.local', role: UserRole.ADMIN });
+
+    await expect(
+      service.updateUserByAdmin('admin-1', 'admin-1', { role: UserRole.TECHNICIAN }),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it('deve lançar ConflictException ao editar e-mail para um já existente', async () => {
+    prisma.user.findUnique
+      .mockResolvedValueOnce({ id: 'admin-1', role: UserRole.ADMIN })
+      .mockResolvedValueOnce({ id: 'user-2', email: 'colega@die.local', role: UserRole.TECHNICIAN })
+      .mockResolvedValueOnce({ id: 'user-3' });
+
+    await expect(
+      service.updateUserByAdmin('admin-1', 'user-2', { email: 'duplicado@die.local' }),
+    ).rejects.toThrow(ConflictException);
+    expect(prisma.user.update).not.toHaveBeenCalled();
   });
 });
